@@ -1,6 +1,14 @@
 # dsh-mcloud-proxy
 
-把中国移动云盘 AI 代理（mc-loud-proxy）托管成 DeepSeek Harness 插件：后台拉起服务、自动捕获云盘登录凭据、校验 OpenAI 兼容路由，并验证「深度思考」是否真的返回 `reasoning_content`。
+开箱即用的 DeepSeek Harness 插件：内置中国移动云盘 AI 代理运行时（`runtime/server.mjs`，OpenAI 兼容接口），点「登录」即在独立隔离浏览器窗口扫码/验证码登录，自动捕获令牌、校验上游并同步模型到 DSH 模型选择器，无需手动配置或粘贴凭据。附带「深度思考」自检，可验证上游是否真的返回 `reasoning_content`。
+
+## 快速开始
+
+1. 安装本插件并启用（Plugin Manager → 安装 / 启用 `dsh-mcloud-proxy`）。插件会自动启动内置的 `runtime/server.mjs`，监听 `http://127.0.0.1:8787`。
+2. 打开 DSH「设置 → 中国移动云盘」，点「登录」，在弹出窗口用手机号验证码或扫码登录中国移动云盘。
+3. 登录成功后凭据自动入库、模型同步到 DSH 模型选择器，窗口自动关闭；在模型下拉里选择「中国移动」下想要的模型即可使用。
+
+> 插件**不读取你日常浏览器的 Cookie、密码或登录态**；登录使用插件自建的隔离浏览器配置目录，与日常浏览器完全分开。
 
 ## 功能
 
@@ -32,7 +40,7 @@
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `runtimeDir` | 留空自动探测 | 代理运行时目录（含 `server.mjs`）。依次查找插件内 `runtime/`、`package.json` 所在目录的 `runtime/`、`../mc-loud-proxy-runtime`；也可用环境变量 `MCLOUD_RUNTIME_DIR` 或本字段显式指定。若还没有 `server.mjs`，请先下载 mc-loud-proxy 运行时并放到插件的 `runtime/` 目录或填写本字段。 |
+| `runtimeDir` | 留空自动探测 | 代理运行时目录（含 `server.mjs`）。默认直接内置在插件的 `runtime/`，无需配置；也可用环境变量 `MCLOUD_RUNTIME_DIR` 或本字段指向自定义目录。 |
 | `host` / `port` | `127.0.0.1` / `8787` | 代理监听地址，需与 DSH 路由 `baseURL` 一致 |
 | `autoStart` | `true` | 健康检查失败时自动拉起代理 |
 | `autoCapture` | `false` | 为 `true` 时：已登录且凭据失效/临期才自动打开登录窗口续期；未登录永远不自动弹窗 |
@@ -45,7 +53,7 @@
 | `browserUserDataDir` | 留空 | 仅在 `browserMode: 'profile'` 时使用的真实 User Data 目录；`isolated` 模式忽略。 |
 | `browserProfileDirectory` | 留空 | 仅在 `browserMode: 'profile'` 时使用的配置目录名；`isolated` 模式忽略。 |
 | `debugPort` | 随机空闲端口 | 隔离浏览器 DevTools 端口（仅绑定 127.0.0.1），运行时信息写入 `<dataDir>/browser-instance.json` |
-| `dataDir` | 系统临时目录下 `dsh-mcloud-proxy`（本包 patch 里设为 `D:\WorkProjects2\dsh-mcloud-proxy-state`） | 状态文件与隔离浏览器配置目录（`<dataDir>/browser-profile`）的位置 |
+| `dataDir` | 系统临时目录下 `dsh-mcloud-proxy` | 状态文件与隔离浏览器配置目录（`<dataDir>/browser-profile`）的位置；也可用环境变量 `MCLOUD_STATE_DIR` 指定 |
 | `apiKeyEnv` | `MCLOULD_API_KEY` | 从 DSH 凭据存储读取的代理访问密钥引用 |
 | `model` / `reasoningEffort` | `deepseek-v4.1-flash` / `high` | 深度思考自检默认模型与档位 |
 

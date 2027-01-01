@@ -17,7 +17,7 @@ const ctx = {
   webServer: { register: (route) => { globalThis.__mcloudRoute = route; return () => {}; } },
 };
 const { apply } = await import('../index.js');
-apply(ctx, { runtimeDir: 'D:\\WorkProjects2\\mc-loud-proxy-runtime', autoCapture: false, healthIntervalSec: 3600 });
+apply(ctx, { runtimeDir: '<runtimeDir>', autoCapture: false, healthIntervalSec: 3600 });
 const route = globalThis.__mcloudRoute;
 assert.ok(route && route.kind === 'prefix' && route.path === '/mcloud-proxy', 'settings route must be registered');
 assert.equal(route.auth, 'anonymous');
@@ -40,7 +40,7 @@ assert.equal(sum.status, 200);
 assert.equal(sum.data.ok, true);
 assert.equal(sum.data.config.base, 'http://127.0.0.1:8787');
 assert.equal(sum.data.config.apiKeyEnv, 'MCLOULD_API_KEY');
-assert.equal(sum.data.config.runtimeDir, 'D:\\WorkProjects2\\mc-loud-proxy-runtime');
+assert.equal(sum.data.config.runtimeDir, '<runtimeDir>');
 assert.equal(sum.data.health.running, true);
 assert.equal(sum.data.health.upstream.ok, true);
 assert.ok(sum.data.health.tokenExpiresAt);

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "MCloud AI proxy",
-    "description": "Manages the local mc-loud-proxy runtime: starts it in the background, runs health checks, captures MCloud login credentials from a browser window (Basic header or login-response token) and saves them to the proxy, shows deployment configuration and status in DSH Settings → MCloud AI proxy with buttons to start/stop, capture credentials and verify reasoning. A fresh browser profile needs one QR or SMS sign-in; later expiries are recaptured automatically."
+    "description": "Ready to use out of the box: bundles the MCloud AI proxy runtime. Click Sign in, complete QR or SMS sign-in in an isolated browser window, and the plugin automatically captures the credential and syncs models into the DSH model selector without touching your daily browser. Includes start/stop, model visibility selection, and a reasoning check."
   }
 }

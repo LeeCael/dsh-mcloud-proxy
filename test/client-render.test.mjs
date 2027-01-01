@@ -31,12 +31,12 @@ const copied = [];
 const summaryPayload = {
   ok: true,
   config: {
-    runtimeDir: 'D:\\WorkProjects2\\mc-loud-proxy-runtime', host: '127.0.0.1', port: 8787,
+    runtimeDir: '<runtimeDir>', host: '127.0.0.1', port: 8787,
     base: 'http://127.0.0.1:8787', apiKeyEnv: 'MCLOULD_API_KEY', model: 'deepseek-v4.1-flash',
     reasoningEffort: 'high', autoStart: true, autoCapture: false, healthIntervalSec: 600,
     refreshLeadDays: 2, captureWaitSeconds: 300, captureUrl: 'https://yun.139.com/w/#/',
-    dataDir: 'D:\\WorkProjects2\\dsh-mcloud-proxy-state', browserPath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    browserMode: 'profile', browserUserDataDir: 'C:\\Users\\86189\\AppData\\Local\\Microsoft\\Edge\\User Data', browserProfileDirectory: 'Profile 1',
+    dataDir: '<dataDir>', browserPath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    browserMode: 'isolated', browserUserDataDir: '', browserProfileDirectory: '',
     nodePath: '', debugPort: 0,
   },
   health: {
@@ -188,8 +188,8 @@ const inTree = JSON.stringify(tree);
 assert.ok(!inTree.includes('登录中国移动云盘'), 'login card hidden after sign-in');
 assert.ok(inTree.includes('189****5196'), 'masked account shown');
 assert.ok(inTree.includes('2027'), 'token expiry shown');
-assert.ok(inTree.includes('D:\\\\WorkProjects2\\\\mc-loud-proxy-runtime'), 'config shown');
-assert.ok(inTree.includes('C:\\\\Users\\\\86189\\\\AppData\\\\Local\\\\Microsoft\\\\Edge\\\\User Data'), 'daily Edge data dir shown');
+assert.ok(inTree.includes('runtimeDir'), 'config shown');
+assert.ok(inTree.includes('部署配置'), 'config section shown');
 assert.ok(!inTree.includes('sk-'), 'no api key text');
 buttons = findButtons(tree);
 const labels = buttons.map((b) => JSON.stringify(b.props.children));

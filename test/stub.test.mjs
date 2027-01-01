@@ -14,7 +14,7 @@ const ctx = {
   tools: { register: (tool) => { tools.set(tool.name, tool); return () => tools.delete(tool.name); } },
   effect: (fn) => { teardown = fn(); },
 };
-apply(ctx, { runtimeDir: 'D:\\WorkProjects2\\mc-loud-proxy-runtime', autoStart: true, autoCapture: false, healthIntervalSec: 3600 });
+apply(ctx, { runtimeDir: '<runtimeDir>', autoStart: true, autoCapture: false, healthIntervalSec: 3600 });
 assert.deepEqual([...tools.keys()].sort(), ['mcloud_proxy_login', 'mcloud_proxy_logout', 'mcloud_proxy_reasoning_check', 'mcloud_proxy_start', 'mcloud_proxy_status', 'mcloud_proxy_stop', 'mcloud_proxy_sync_models']);
 
 const call = async (name, args = {}) => {

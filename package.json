@@ -16,6 +16,7 @@
     "index.js",
     "client.js",
     "lib",
+    "runtime",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
