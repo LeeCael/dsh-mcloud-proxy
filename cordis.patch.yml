@@ -1,0 +1,21 @@
+# dsh-mcloud-proxy: 托管本机 mc-loud-proxy 运行时，并提供凭据捕获与深度思考自检工具。
+# 发布给他人使用时，按需修改 runtimeDir（指向 mc-loud-proxy 运行时目录）与 browserPath。
+- insert:
+    - id: mcloud-proxy
+      name: 'dsh-mcloud-proxy'
+      config:
+        runtimeDir: ''
+        host: '127.0.0.1'
+        port: 8787
+        autoStart: true
+        autoCapture: false
+        healthIntervalSec: 600
+        refreshLeadDays: 2
+        captureWaitSeconds: 300
+        captureUrl: 'https://yun.139.com/w/#/'
+        dataDir: ''
+        autoSyncModels: true
+        providerDisplayName: '中国移动'
+        # isolated = 插件自建的隔离浏览器配置目录，登录即自动捕获凭据，不碰用户日常浏览器。
+        browserMode: 'isolated'
+        browserPath: ''

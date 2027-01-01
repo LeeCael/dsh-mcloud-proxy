@@ -1,0 +1,792 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { defaultDataDir, httpJson, maskAccount, proxyHealth as probeHealth, launchProxy, readRuntimeConfig, sleep } from './lib/proxy.js';
+import { probeReasoning } from './lib/probe.js';
+import { closeBrowser, closeTarget, resolveBrowser, wipeBrowserProfile } from './lib/browser.js';
+import { createSettingsApi } from './lib/api.js';
+import {
+  PROVIDER_ROW_ID, toPiAiModels, syncApiKeyCredential, upsertProviderRow, removeProviderRow, fetchProxyModels,
+} from './lib/provider-sync.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const RUNNER = path.join(HERE, 'lib', 'capture-runner.mjs');
+
+export const inject = ['tools', 'credentials', 'webServer'];
+export const name = 'mcloud-proxy';
+
+const DEFAULTS = {
+  runtimeDir: '',
+  host: '127.0.0.1',
+  port: 8787,
+  autoStart: true,
+  // A fresh install starts logged out. Never pop a browser on its own; only the user's click
+  // on "登录" opens it. Set true explicitly to allow proactive renewal while already logged in.
+  autoCapture: false,
+  healthIntervalSec: 600,
+  refreshLeadDays: 2,
+  captureWaitSeconds: 300,
+  captureUrl: 'https://yun.139.com/w/#/',
+  nodePath: '',
+  browserPath: '',
+  // 'isolated' = dedicated throwaway profile with a loopback DevTools port: the login page is
+  // watched from the first request, so the token is captured the moment the user signs in and
+  // the window closes itself. Never touches the user's daily browser profile or its sign-ins.
+  browserMode: 'isolated',
+  debugPort: 0,
+  dataDir: '',
+  apiKeyEnv: 'MCLOULD_API_KEY',
+  model: 'deepseek-v4.1-flash',
+  reasoningEffort: 'high',
+};
+
+const nowIso = () => new Date().toISOString();
+const text = (value) => [{ type: 'text', text: String(value ?? '') }];
+const outSchema = {
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { text: { type: 'string' } },
+  },
+  render: (_args, value) => text(value && value.text),
+};
+
+function stateDir(config) {
+  return config.dataDir || defaultDataDir();
+}
+
+function resolveRuntimeDir(config) {
+  const explicit = String(config.runtimeDir || process.env.MCLOUD_RUNTIME_DIR || '').trim();
+  if (explicit) return explicit;
+  // Bundled runtime (if present) or a sibling mc-loud-proxy-runtime next to the plugin/package.
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.join(HERE, 'runtime'),
+    path.join(here, 'runtime'),
+    path.join(path.dirname(here), 'mc-loud-proxy-runtime'),
+  ];
+  for (const p of candidates) {
+    try { if (fs.statSync(path.join(p, 'server.mjs')).isFile()) return p; } catch {}
+  }
+  return path.join(HERE, 'runtime');
+}
+
+export function apply(ctx, rawConfig = {}) {
+  const config = { ...DEFAULTS, ...(rawConfig || {}) };
+  const base = 'http://' + (config.host || '127.0.0.1') + ':' + Number(config.port || 8787);
+  const runtimeDir = resolveRuntimeDir(config);
+  const dir = stateDir(config);
+  fs.mkdirSync(dir, { recursive: true });
+  const statePath = path.join(dir, 'state.json');
+  const markerPath = path.join(dir, 'capture.pid.json');
+  const modelsSelectionPath = path.join(dir, 'enabled-models.json');
+  const log = (...a) => { try { (ctx.logger || console).info?.('[mcloud-proxy]', ...a); } catch {} };
+
+  let state = {
+    startedByPlugin: false,
+    startedAt: 0,
+    lastCheckAt: 0,
+    lastCheckOk: null,
+    lastFocusAt: 0,
+    lastFocusNote: '',
+    lastError: '',
+    capture: null, // { ok, accountMasked, expiresAt, at, source, message }
+    captureRunning: false,
+    providerRowId: PROVIDER_ROW_ID,
+  };
+  try { Object.assign(state, JSON.parse(fs.readFileSync(statePath, 'utf8'))); } catch {}
+  state.captureRunning = false;
+  state.startedByPlugin = false;
+  state.providerRowId = PROVIDER_ROW_ID;
+  const save = () => { try { fs.writeFileSync(statePath, JSON.stringify(state, null, 2), { mode: 0o600 }); } catch {} };
+
+  // Selected model ids to expose in DSH's model picker. null = all available models (default).
+  let selectedModelIds = null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(modelsSelectionPath, 'utf8'));
+    if (Array.isArray(raw) && raw.length) selectedModelIds = raw.map(String);
+  } catch {}
+  const saveModelsSelection = () => {
+    try {
+      if (selectedModelIds && selectedModelIds.length) fs.writeFileSync(modelsSelectionPath, JSON.stringify(selectedModelIds, null, 2), { mode: 0o600 });
+      else fs.unlinkSync(modelsSelectionPath);
+    } catch {}
+  };
+
+  let disposed = false;
+  let captureChild = null;
+  let capturePort = 0;
+  let captureTargetId = '';
+  let captureDaily = false;
+  let captureTimer = null;
+  let loggedInNotice = '';
+  let loginStarting = false;
+  let loginPromise = null;
+  let loginStartedAt = 0;
+  const cleanups = [];
+
+  async function apiKey() {
+    try {
+      const hit = await ctx.credentials.resolve(config.apiKeyEnv);
+      if (hit && hit.value) return String(hit.value);
+    } catch { /* fall through */ }
+    const cfg = readRuntimeConfig(runtimeDir);
+    return String(cfg.apiKey || '');
+  }
+
+  async function proxyState() {
+    const health = await probeHealth(base);
+    return { health, running: !!health };
+  }
+
+  async function ensureRunning({ restart = false } = {}) {
+    let { health, running } = await proxyState();
+    if (running && !restart) return health;
+    if (running && restart) {
+      // Restart only a process that is clearly our runtime.
+      try { process.kill(health.pid, 'SIGTERM'); } catch {}
+      for (let i = 0; i < 30; i++) {
+        await sleep(200);
+        if (!(await probeHealth(base))) break;
+      }
+    }
+    const launched = launchProxy(runtimeDir, config);
+    state.startedByPlugin = true;
+    state.startedAt = launched.pid;
+    save();
+    for (let i = 0; i < 40; i++) {
+      await sleep(250);
+      health = await probeHealth(base);
+      if (health) return health;
+    }
+    throw new Error('代理进程已启动但健康检查未通过，请查看 ' + path.join(runtimeDir, 'server.log') + ' 与 server.log.err');
+  }
+
+  function writeCaptureResult(result) {
+    state.capture = {
+      ok: !!result.ok,
+      accountMasked: result.accountMasked || '',
+      expiresAt: result.expiresAt || null,
+      at: Date.now(),
+      source: result.source || '',
+      message: result.ok ? '已捕获并校验新凭据' : (result.error || '捕获失败'),
+      modelCount: result.modelCount || 0,
+      syncMessage: result.syncMessage || '',
+    };
+    save();
+  }
+
+  /**
+   * Open the dedicated capture window. Resolves when the credential is saved and verified,
+   * the window is closed, or the wait budget ends. Never returns the credential itself.
+   */
+  async function startCapture({ timeoutSec = Number(config.captureWaitSeconds) || 300, reason = 'manual' } = {}) {
+    if (captureChild) return { ok: false, running: true, message: '登录窗口已打开，请在弹出的浏览器中完成登录' };
+    const health = await ensureRunning().catch((e) => { state.lastError = e.message; save(); return null; });
+    if (!health) return { ok: false, message: state.lastError || '代理未运行' };
+    const dailyMode = (config.browserMode || 'profile') !== 'isolated';
+    const stamp = Date.now();
+    const outPath = path.join(dir, 'capture-result-' + stamp + '.json');
+    // Clean up a capture browser left by an earlier DSH process that died mid-capture.
+    // Only an ISOLATED browser belongs to us entirely; the daily browser is never closed here.
+    let orphanPort = 0;
+    try {
+      const prev = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+      if (prev && Date.now() - Number(prev.at || 0) < 7200000) orphanPort = Number(prev.port) || 0;
+    } catch {}
+    if (orphanPort) {
+      if (!dailyMode) { try { await closeBrowser(orphanPort); await sleep(600); } catch {} }
+      try { fs.unlinkSync(markerPath); } catch {}
+    }
+    const args = {
+      runtimeDir, base,
+      captureUrl: config.captureUrl || DEFAULTS.captureUrl,
+      debugPort: Number(config.debugPort) || 0,
+      browserPath: config.browserPath || '',
+      browserMode: dailyMode ? 'profile' : 'isolated',
+      browserUserDataDir: config.browserUserDataDir || '',
+      browserProfileDirectory: config.browserProfileDirectory || '',
+      dataDir: config.dataDir || '',
+      timeoutSec: Math.max(20, Math.min(1800, Number(timeoutSec) || 300)),
+      out: outPath, marker: markerPath, trigger: reason,
+    };
+    const env = { ...process.env, MCLOUD_CAPTURE_ARGS: JSON.stringify(args) };
+    if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
+    let child;
+    try {
+      child = spawn(process.execPath, [RUNNER], { cwd: HERE, env, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    } catch (e) {
+      state.capture = { ok: false, at: Date.now(), message: '无法启动捕获进程: ' + e.message };
+      save();
+      return state.capture;
+    }
+    captureChild = child;
+    state.captureRunning = true;
+    save();
+    let stderrTail = '';
+    child.stderr.on('data', (d) => {
+      const s = String(d);
+      stderrTail = (stderrTail + s).slice(-1500);
+      for (const line of s.split(/\r?\n/)) {
+        const m = /debugPort=(\d+)/.exec(line);
+        if (m) { capturePort = Number(m[1]); args.port = capturePort; try { fs.writeFileSync(markerPath, JSON.stringify({ port: capturePort, pid: child.pid, at: stamp, reason }), { mode: 0o600 }); } catch {} }
+        const tm = /targetId=(\S+)/.exec(line);
+        if (tm) captureTargetId = tm[1];
+        const dm = /daily=(true|false)/.exec(line);
+        if (dm) captureDaily = dm[1] === 'true';
+        const cm = /credential accepted .*?expires=(\S*)/.exec(line);
+        if (cm) { state.capture = { ok: null, at: startedAt, message: '已捕获到凭据，正在校验…' }; save(); }
+      }
+    });
+    const startedAt = Date.now();
+    state.capture = { ok: null, at: startedAt, message: '已在独立浏览器窗口打开中国移动云盘，请在该窗口完成登录…' };
+    save();
+    log('capture started', reason, 'timeout', args.timeoutSec + 's');
+    await new Promise((resolve) => {
+      let settled = false;
+      const settle = () => { if (!settled) { settled = true; resolve(); } };
+      child.once('exit', settle);
+      child.once('error', settle);
+      // Hard ceiling: the runner has its own timeout; this only protects against a hung child.
+      const guard = setTimeout(() => { try { child.kill(); } catch {} settle(); }, (args.timeoutSec + 45) * 1000);
+      if (guard.unref) guard.unref();
+      child.once('exit', () => clearTimeout(guard));
+    });
+    captureChild = null;
+    state.captureRunning = false;
+    try { fs.unlinkSync(markerPath); } catch {}
+    let result = null;
+    try { result = JSON.parse(fs.readFileSync(outPath, 'utf8')); } catch {}
+    try { fs.unlinkSync(outPath); } catch {}
+    if (!result) {
+      const lastLine = stderrTail.trim().split(/\r?\n/).pop() || '';
+      result = { ok: false, error: state.capture && state.capture.ok === false ? state.capture.message : ('捕获进程异常退出: ' + (lastLine || '无输出')) };
+    }
+    capturePort = 0;
+    captureTargetId = '';
+    captureDaily = dailyMode;
+    if (disposed) return result;
+    writeCaptureResult(result);
+    log('capture finished', result.ok ? 'ok' : result.error);
+    if (result.ok && config.autoSyncModels !== false) {
+      try {
+        const sync = await syncModelsToDsh();
+        result.syncMessage = sync.message;
+      } catch (e) {
+        result.syncMessage = '模型自动同步失败：' + (e.message || e);
+      }
+      writeCaptureResult({ ...result, message: (result.ok ? '已捕获并校验新凭据' : result.message) + (result.syncMessage ? '；' + result.syncMessage : '') });
+    }
+    return result;
+  }
+
+  async function stopCapture() {
+    // Daily browser: close ONLY the tab this plugin opened; never the user's browser.
+    // Isolated (test/opt-in) browser: close the whole dedicated instance.
+    if (capturePort) {
+      if (captureDaily) { try { await closeTarget(capturePort, captureTargetId); } catch {} }
+      else { try { await closeBrowser(capturePort); } catch {} }
+    }
+    if (captureChild) { try { captureChild.kill(); } catch {} }
+    try { fs.unlinkSync(markerPath); } catch {}
+    if (!captureDaily) {
+      // Give an isolated browser time to release the profile before the next launch reuses it.
+      for (let i = 0; i < 20; i++) {
+        await sleep(200);
+        if (!(await probePortAlive(config))) break;
+      }
+    }
+  }
+
+  /**
+   * Fire-and-forget login flow used by the Settings panel and the mcloud_proxy_login tool.
+   * Opens the user's default Chromium browser immediately; the returned promise settles when
+   * the credential is captured and verified (or the window closes/times out).
+   */
+  async function beginLogin({ timeoutSec, reason = 'manual' } = {}) {
+    if (loginStarting || captureChild) return { started: false, running: true, message: '登录窗口已打开，请在弹出的浏览器中完成登录' };
+    loginStarting = true;
+      state.captureRunning = true;
+      state.capture = { ok: null, at: Date.now(), message: '正在打开浏览器…' };
+      save();
+      const daily = (config.browserMode || 'profile') !== 'isolated';
+      // Isolated capture window: the plugin launches its own browser with a loopback DevTools port,
+      // injects the credential hook before the first request, and captures the token the moment the
+      // user signs in. The daily browser is never touched.
+      const promise = startCapture({ timeoutSec: Number(timeoutSec) || Number(config.captureWaitSeconds) || 300, reason })
+        .catch((e) => {
+          const r = { ok: false, error: e && e.message ? e.message : String(e) };
+          state.capture = { ok: false, at: Date.now(), message: r.error };
+          save();
+          return r;
+        })
+        .finally(() => { loginStarting = false; loginPromise = null; });
+      loginPromise = promise;
+      loginStartedAt = Date.now();
+      promise.then((result) => {
+        if (result && result.ok) loggedInNotice = result.accountMasked || '已登录';
+      });
+    return { started: true, running: true, message: '已打开独立浏览器窗口，请在该窗口登录中国移动云盘', promise };
+  }
+
+  async function probePortAlive() {
+    if (!capturePort) return false;
+    try {
+      const r = await httpJson('http://127.0.0.1:' + capturePort + '/json/version', { timeoutMs: 600 });
+      return r.ok;
+    } catch { return false; }
+  }
+
+  /**
+   * Sync proxy credentials + discovered models into DSH's native model catalog.
+   * Returns a structured result (never contains secret values).
+   */
+  async function syncModelsToDsh({ includeUnavailable = false } = {}) {
+    // Proxy's config.json apiKey is authoritative for authenticating TO the proxy;
+    // MCLOULD_API_KEY is the credential ref DSH's pi-ai reads and must be aligned to it.
+    let runtimeKey = String(readRuntimeConfig(runtimeDir).apiKey || '').trim();
+    if (!runtimeKey) {
+      // Fresh installs ship without a proxy apiKey. Generate one so DSH's pi-ai has a non-empty key
+      // to send; the proxy hot-applies and persists it through its own setup endpoint.
+      const generated = 'sk-' + crypto.randomBytes(24).toString('hex');
+      try {
+        const r = await httpJson(base + '/setup/config', { method: 'POST', body: { apiKey: generated }, timeoutMs: 8000 });
+        if (!r.ok || !r.data || !r.data.ok) throw new Error((r.data && r.data.error && (r.data.error.message || r.data.error)) || ('HTTP ' + r.status));
+        runtimeKey = String(readRuntimeConfig(runtimeDir).apiKey || generated).trim();
+      } catch (e) {
+        return { ok: false, message: '自动生成代理 apiKey 失败：' + (e.message || e) };
+      }
+    }
+    const key = runtimeKey || (await apiKey());
+    const keyRes = await syncApiKeyCredential(ctx, key, config.apiKeyEnv || 'MCLOULD_API_KEY');
+    if (!keyRes.synced) return { ok: false, message: 'API Key 未写入凭据存储：' + (keyRes.reason || '') };
+    let list;
+    try {
+      list = await fetchProxyModels(base, key);
+    } catch (e) {
+      return { ok: false, message: '从本地代理拉取模型失败：' + e.message };
+    }
+    const models = toPiAiModels(list, { includeUnavailable });
+    if (!models.length) {
+      // Retry once after /setup/test in case upstream models weren't refreshed yet.
+      try {
+        await httpJson(base + '/setup/test', { timeoutMs: 20000 });
+        list = await fetchProxyModels(base, key);
+      } catch {}
+      const retryModels = toPiAiModels(list, { includeUnavailable });
+      if (!retryModels.length) return { ok: false, message: '本地代理返回的模型列表为空，请确认已登录且凭据有效' };
+      list = retryModels;
+    }
+    let finalModels = models.length ? models : list;
+    if (selectedModelIds && selectedModelIds.length) {
+      const wanted = new Set(selectedModelIds);
+      const filtered = finalModels.filter((m) => wanted.has(String(m.id)));
+      if (filtered.length) finalModels = filtered;
+    }
+    const res = await upsertProviderRow(ctx, {
+      models: finalModels,
+      baseUrl: base,
+      apiKeyEnv: config.apiKeyEnv || 'MCLOULD_API_KEY',
+      defaultEffort: config.reasoningEffort || 'high',
+      displayName: config.providerDisplayName || '中国移动',
+    });
+    if (!res.ok) return { ok: false, message: '写入 DSH 模型路由失败：' + (res.error || '') };
+    state.providerSync = { ok: true, at: Date.now(), modelCount: res.modelCount, route: 'mclould' };
+    save();
+    return {
+      ok: true,
+      modelCount: res.modelCount,
+      message: '已将 ' + res.modelCount + ' 个中国移动模型写入 DSH 模型选择器（提供方：中国移动 / mclould），可在模型下拉里直接选用。' + (keyRes.changed ? ' 已同步 MCLOULD_API_KEY 到凭据存储。' : ''),
+    };
+  }
+
+  /** Return the union of proxy-available models and currently selected ids, with `enabled` flags. */
+  async function modelSelectionView() {
+    const key = String(readRuntimeConfig(runtimeDir).apiKey || '').trim() || (await apiKey());
+    let list = [];
+    try { list = await fetchProxyModels(base, key); } catch {}
+    const available = toPiAiModels(list, { includeUnavailable: false });
+    const byId = new Map(available.map((m) => [String(m.id), m]));
+    const enabledSet = selectedModelIds ? new Set(selectedModelIds) : new Set(available.map((m) => String(m.id)));
+    const ids = new Set([...available.map((m) => String(m.id)), ...enabledSet]);
+    return [...ids].map((id) => ({
+      id,
+      name: byId.get(id) && byId.get(id).name ? byId.get(id).name : id,
+      enabled: enabledSet.has(id),
+    }));
+  }
+
+  async function setEnabledModels(ids) {
+    const key = String(readRuntimeConfig(runtimeDir).apiKey || '').trim() || (await apiKey());
+    let list = [];
+    try { list = await fetchProxyModels(base, key); } catch {}
+    const available = toPiAiModels(list, { includeUnavailable: false });
+    const valid = new Set(available.map((m) => String(m.id)));
+    const cleaned = (Array.isArray(ids) ? ids : []).map(String).filter((id) => valid.has(id));
+    if (!cleaned.length) return { ok: false, message: '至少保留一个可用模型' };
+    selectedModelIds = [...new Set(cleaned)];
+    saveModelsSelection();
+    return await syncModelsToDsh();
+  }
+
+  /** Read DSH's registered providers/models (via ctx.llm) so status shows real catalog state. */
+  async function llmCatalogView() {
+    const llm = typeof ctx.get === 'function' ? ctx.get('llm') : ctx.llm;
+    if (!llm || typeof llm.listConfigurableProviders !== 'function') return null;
+    try {
+      const providers = (await llm.listConfigurableProviders()) || [];
+      const mine = providers.find((p) => p && p.provider === 'mclould');
+      if (!mine) return { registered: false, models: [] };
+      let models = [];
+      try {
+        const list = await llm.listModels('mclould');
+        models = (list || []).map((m) => ({ id: m.id, name: m.name || m.id }));
+      } catch (e) { return { registered: true, models: [], error: e.message }; }
+      let reasoningSample = null;
+      try {
+        const info = await llm.resolveModelInfo('mclould', 'deepseek-v4.1-flash');
+        reasoningSample = info && info.reasoning ? { defaultEffort: info.reasoning.defaultEffort, efforts: (info.reasoning.efforts || []).map((e) => e.id) } : null;
+      } catch {}
+      return { registered: true, displayName: mine.displayName || '', models, reasoningSample };
+    } catch (e) {
+      return { registered: false, models: [], error: e.message };
+    }
+  }
+
+  /**
+   * 退出登录：清掉代理 config.json 中的令牌（重启代理使内存中的旧令牌失效）、删除捕获浏览器配置
+   * 目录，并从 DSH 模型选择器移除「中国移动」路由（不影响其它提供方），但不停止 8787 监听。
+   */
+  async function logout() {
+    try {
+      const wasRunning = !!(await probeHealth(base));
+      if (captureChild) {
+        // A login capture is still waiting for the user: close it cleanly first.
+        // Daily browser: close only our tab. Isolated test browser: close the whole dedicated instance.
+        if (capturePort) {
+          if (captureDaily) { try { await closeTarget(capturePort, captureTargetId); } catch {} }
+          else { try { await closeBrowser(capturePort); await sleep(500); } catch {} }
+        }
+        try { captureChild.kill(); } catch {}
+        captureChild = null;
+        capturePort = 0;
+        try { fs.unlinkSync(markerPath); } catch {}
+      }
+      // 1) Wipe proxy config.json credentials (keep apiKey/adminToken/host/port/model intact).
+      const cfgPath = path.join(runtimeDir, 'config.json');
+      const cfg = readRuntimeConfig(runtimeDir);
+      const nextCfg = { ...cfg, authorization: '', realToken: '', account: '', userId: '' };
+      delete nextCfg.sessions;
+      const tmp = cfgPath + '.mcloud-tmp';
+      fs.writeFileSync(tmp, JSON.stringify(nextCfg, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, cfgPath);
+      // Clear runtime session bindings as well so a later login starts clean.
+      try { fs.writeFileSync(path.join(runtimeDir, 'sessions.json'), '{}', { mode: 0o600 }); } catch {}
+      // 2) Restart proxy if running so its in-memory CFG drops the old Basic header.
+      if (wasRunning) {
+        try { await ensureRunning({ restart: true }); } catch (e) { state.lastError = e.message; }
+      }
+      // 3) Browser login state: in daily-profile mode NEVER delete or touch the user's real browser
+      //    data. Only remove our own isolated test profile if one exists.
+      let browserWipeNote = '已清除插件自建隔离浏览器的登录数据（不影响日常浏览器）';
+      if ((config.browserMode || 'profile') === 'isolated') {
+        const wipe = await wipeBrowserProfile(config).catch((e) => ({ removed: false, error: e.message }));
+        browserWipeNote = wipe.removed ? '已清除隔离测试浏览器的登录状态' : '隔离测试浏览器无残留登录状态';
+      } else {
+        try { await wipeBrowserProfile(config).catch(() => {}); } catch {}
+      }
+      // 4) Remove the mclould route from DSH model selector so users don't pick a logged-out provider.
+      const rm = await removeProviderRow(ctx);
+      // 5) Clear plugin's local capture state.
+      state.capture = null;
+      state.providerSync = { ok: false, at: Date.now(), modelCount: 0, route: null, note: '已退出登录' };
+      state.lastCheckAt = Date.now();
+      state.lastCheckOk = false;
+      loggedInNotice = '';
+      save();
+      const details = [];
+      details.push('已清除本地代理中的账号与令牌');
+      details.push(wasRunning ? '已重启代理使旧令牌失效' : '代理原本未在运行');
+      details.push(browserWipeNote);
+      details.push(rm.ok ? (rm.removed ? '已从 DSH 模型选择器移除「中国移动」' : 'DSH 模型选择器中原本没有「中国移动」') : ('移除模型路由未完成：' + (rm.error || '')));
+      return { ok: true, message: '退出登录完成。' + details.join('；') + '。' };
+    } catch (e) {
+      return { ok: false, message: '退出登录失败：' + (e.message || String(e)) };
+    }
+  }
+
+  async function checkOnce({ captureIfExpired = true, focus = false } = {}) {
+    const at = Date.now();
+    state.lastCheckAt = at;
+    let health = await probeHealth(base);
+    if (!health && config.autoStart) {
+      try { health = await ensureRunning(); } catch (e) { state.lastError = e.message; state.lastCheckOk = false; save(); return { ok: false, error: e.message }; }
+    }
+    state.lastCheckOk = !!health;
+    let probe = null;
+    const exp = health && health.tokenExpiresAt ? Date.parse(health.tokenExpiresAt) : NaN;
+    const cfg = readRuntimeConfig(runtimeDir);
+    const hasCredential = !!(health && health.authorizationConfigured && cfg.realToken);
+    // Live check of the upstream credential using the proxy's own self-test.
+    if (health && hasCredential) {
+      try {
+        const t = await httpJson(base + '/setup/test', { timeoutMs: 30000 });
+        probe = { ok: !!(t.ok && t.data && t.data.ok), count: (t.data && t.data.count) || 0, error: (t.data && t.data.error) || '' };
+      } catch (e) { probe = { ok: false, count: 0, error: e.message }; }
+    } else {
+      probe = { ok: false, count: 0, error: '未登录' };
+    }
+    const expiresSoon = Number.isFinite(exp) && (exp - Date.now()) < Number(config.refreshLeadDays || 2) * 86400000;
+    // Only auto-open the login window when the user is already logged in and the credential is
+    // rejected/expiring. A logged-out install stays quiet until the user clicks "登录".
+    const needsRefresh = hasCredential && (!probe || !probe.ok || expiresSoon);
+    let autoCaptureResult = null;
+    if (needsRefresh && captureIfExpired && config.autoCapture && !captureChild && !disposed) {
+      autoCaptureResult = await startCapture({ timeoutSec: Number(config.captureWaitSeconds) || 300, reason: !probe || !probe.ok ? 'credential-invalid' : 'expiring-soon' });
+    }
+    if (focus && !captureChild) {
+      // Best-effort: open the official models page so the UI card is on screen in the running DSH Web GUI.
+      state.lastFocusAt = Date.now();
+      state.lastFocusNote = '请在已打开的 DSH 页面进入 设置 → 模型，选择 中国移动 / DeepSeek V4.1 Flash；模型页地址由当前 DSH 版本决定，插件不猜测路由。';
+    }
+    save();
+    return {
+      ok: needsRefresh ? !!(autoCaptureResult && autoCaptureResult.ok) : hasCredential,
+      running: !!health,
+      loggedIn: hasCredential,
+      pid: health && health.pid,
+      version: health && health.pkgVersion,
+      expiresAt: health && health.tokenExpiresAt,
+      expiresSoon,
+      upstreamOk: probe ? probe.ok : false,
+      modelCount: probe ? probe.count : 0,
+      upstreamError: probe ? probe.error : '',
+      autoCaptureResult,
+    };
+  }
+
+  function statusText() {
+    const c = state.capture;
+    const lines = [
+      'mc-loud-proxy 运行时: ' + base,
+      '启动目录: ' + runtimeDir,
+      '最近检查: ' + (state.lastCheckAt ? new Date(state.lastCheckAt).toISOString() : '尚未') + (state.lastCheckOk === null ? '' : (state.lastCheckOk ? ' 通过' : ' 失败')),
+      '最近错误: ' + (state.lastError || '无'),
+      '凭据状态: ' + (c ? (c.ok === null ? c.message : (c.ok ? '有效 ' + c.accountMasked + '，到期 ' + (c.expiresAt || '未知') + '（' + c.source + '）' : '需要重新登录：' + c.message)) : '尚无捕获记录'),
+      '捕获窗口: ' + (captureChild ? '打开中（请在弹出的独立浏览器窗口完成登录）' : '未打开'),
+    ];
+    return lines.join('\n');
+  }
+
+  function captureCard(result) {
+    if (!result) return '未执行捕获。';
+    if (result.running) return result.message || '已有捕获窗口在等待登录';
+    if (result.ok) {
+      return '凭据已捕获并写入代理：账号 ' + (result.accountMasked || '(未知)') + '，到期 ' + (result.expiresAt || '未知') + '，来源 ' + (result.source || '?') + '，上游校验通过 (' + (result.modelCount || 0) + ' 个模型可用)。';
+    }
+    return '未捕获到新凭据：' + (result.message || result.error || '未知原因');
+  }
+
+  // ---- tools -------------------------------------------------------------
+  const register = (tool) => {
+    const disposer = ctx.tools.register(tool);
+    if (typeof disposer === 'function') cleanups.push(disposer);
+  };
+
+  register({
+    name: 'mcloud_proxy_status',
+    description: '查看 DSH 托管的 mc-loud-proxy 运行时状态：是否监听、上游凭据是否仍有效、令牌到期时间、最近一次捕获结果。不返回任何密钥。',
+    parameters: { type: 'object', additionalProperties: false, properties: {} },
+    output: outSchema,
+    async execute() {
+      return { text: statusText() + (await llmSummaryLine()) };
+    },
+  });
+
+  async function llmSummaryLine() {
+    const v = await llmCatalogView();
+    if (!v) return '\nDSH 模型目录: 未检测到 llm 服务';
+    if (!v.registered) return '\nDSH 模型目录: 尚未注册「中国移动」路由（请登录或点击「获取模型并同步到 DSH」）';
+    const names = (v.models || []).map((m) => m.id);
+    const sample = v.reasoningSample ? ('；默认档位 ' + v.reasoningSample.defaultEffort + '，可选 ' + v.reasoningSample.efforts.join('/')) : '';
+    return '\nDSH 模型目录: 已注册「' + (v.displayName || '中国移动') + '」(mclould)，' + names.length + ' 个模型' + (names.length ? '：' + names.join(', ') : '') + sample;
+  }
+
+  register({
+    name: 'mcloud_proxy_start',
+    description: '启动（或重启）mc-loud-proxy，使其监听本机 8787，并立即检查上游登录凭据。已在运行时默认不重复启动。',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: { restart: { type: 'boolean', description: '为 true 时先停止当前代理再启动。' } },
+    },
+    output: outSchema,
+    async execute(args = {}) {
+      try {
+        const health = await ensureRunning({ restart: !!args.restart });
+        const r = await checkOnce({ captureIfExpired: true });
+        return { text: '代理运行中：pid ' + health.pid + '，版本 ' + health.pkgVersion + '，cpu=' + health.srcSha + '，监听 ' + base + '。\n凭据到期: ' + (health.tokenExpiresAt || '未知') + '；上游校验: ' + (r.upstreamOk ? '通过 (' + r.modelCount + ' 个模型)' : '失败 ' + (r.upstreamError || '')) + (r.autoCaptureResult ? '\n自动捕获: ' + captureCard(r.autoCaptureResult) : '') };
+      } catch (e) { return { text: '启动失败：' + e.message }; }
+    },
+  });
+
+  register({
+    name: 'mcloud_proxy_stop',
+    description: '停止本插件托管的 mc-loud-proxy 进程（仅当健康检查确认该 pid 是本服务时）。',
+    parameters: { type: 'object', additionalProperties: false, properties: {} },
+    output: outSchema,
+    async execute() {
+      const health = await probeHealth(base);
+      if (!health) return { text: '代理未在运行。' };
+      try { process.kill(health.pid, 'SIGTERM'); } catch (e) { return { text: '停止失败：' + e.message }; }
+      for (let i = 0; i < 30; i++) { await sleep(200); if (!(await probeHealth(base))) return { text: '已停止 pid ' + health.pid + '。' }; }
+      return { text: '已发送停止信号但端口仍在响应，请检查 pid ' + health.pid + '。' };
+    },
+  });
+
+  register({
+    name: 'mcloud_proxy_login',
+        description: '打开一个独立的隔离浏览器窗口（不碰用户日常浏览器）展示中国移动云盘登录页。用户在该窗口用手机号+验证码或扫码登录后，插件自动截获登录响应里的 token 或后续请求的 Authorization 头，写入本地代理并向上游校验，成功后自动把模型同步进 DSH 模型选择器并关闭窗口。返回只含账号掩码与到期时间，不含凭据。需要等待用户完成登录（默认最多 300 秒）。未登录时请优先用这个工具而不是其它运维操作。',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: { timeoutSec: { type: 'integer', minimum: 20, maximum: 1800, description: '最多等待登录的秒数，默认 300。' } },
+    },
+    output: outSchema,
+    async execute(args = {}) {
+      try {
+        const timeoutSec = Math.max(20, Math.min(1800, Number(args.timeoutSec) || DEFAULTS.captureWaitSeconds));
+        const started = beginLogin({ timeoutSec, reason: 'manual' });
+        const r = started.promise ? await started.promise : await loginPromise;
+        if (!r) return { text: '登录窗口已打开，请在弹出的浏览器中完成登录' };
+        return { text: captureCard(r) + (r.syncMessage ? '\n' + r.syncMessage : '') };
+      } catch (e) { return { text: '捕获失败：' + e.message }; }
+    },
+  });
+
+  register({
+    name: 'mcloud_proxy_logout',
+    description: '退出中国移动云盘登录：关闭捕获窗口，清除代理 config.json 中的令牌与内存缓存（重启代理），清除捕获浏览器的登录态（Cookie/存储），并从 DSH 模型选择器移除「中国移动」路由。不停止本地 8787 服务本身。',
+    parameters: { type: 'object', additionalProperties: false, properties: {} },
+    output: outSchema,
+    async execute() {
+      const r = await logout();
+      return { text: r.message || (r.ok ? '已退出登录' : '退出登录失败') };
+    },
+  });
+
+  register({
+    name: 'mcloud_proxy_sync_models',
+    description: '把当前中国移动云盘账号可用的模型写入 DSH 原生模型选择器（提供方：中国移动 / mclould，含推理档位映射），并同步 MCLOULD_API_KEY 到凭据存储。',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: { includeUnavailable: { type: 'boolean', description: '是否也包含目录中标记为当前账号未开通的模型，默认 false。' } },
+    },
+    output: outSchema,
+    async execute(args = {}) {
+      const r = await syncModelsToDsh({ includeUnavailable: !!args.includeUnavailable });
+      return { text: r.message || (r.ok ? '已同步模型' : '同步失败') };
+    },
+  });
+
+  register({
+    name: 'mcloud_proxy_reasoning_check',
+    description: '向本机代理 OpenAI 兼容路由发一条真实对话（含 reasoning_effort），验证上游是否返回 reasoning_content（深度思考）。返回耗时、思考字数、正文字数，不含任何密钥。',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        effort: { type: 'string', enum: ['off', 'low', 'medium', 'high', 'xhigh', 'max'], description: '要验证的界面档位；映射为发往 API 的值，默认 high。' },
+        model: { type: 'string', description: '模型 id，默认 deepseek-v4.1-flash。' },
+      },
+    },
+    output: outSchema,
+    async execute(args = {}) {
+      const effort = String(args.effort || config.reasoningEffort || 'high');
+      const map = { off: 'off', low: 'low', medium: 'medium', high: 'high', xhigh: 'high', max: 'high' };
+      const wire = map[effort] || effort;
+      const model = String(args.model || config.model || 'deepseek-v4.1-flash');
+      const key = await apiKey();
+      if (!key) return { text: '自检失败：凭据中没有 ' + config.apiKeyEnv + '，代理 config.json 里也没有 apiKey。' };
+      const r = await probeReasoning(base, key, model, wire);
+      const lines = [
+        '模型 ' + model + '（界面档位 ' + effort + ' → 发送 ' + wire + '）',
+        'HTTP ' + (r.httpStatus || 0) + '，用时 ' + r.elapsedMs + 'ms，尝试 ' + (r.attempts ? r.attempts.length : 1) + ' 次，单次最多思考 ' + r.reasoningChars + ' 字、正文 ' + r.contentChars + ' 字',
+        r.ok ? '深度思考已生效：上游返回了 reasoning_content。' : '未通过：' + (r.error || '未知原因'),
+      ];
+      return { text: lines.join('\n') };
+    },
+  });
+
+  // ---- DSH Settings HTTP surface ------------------------------------------
+  const settingsHandler = createSettingsApi({
+    config, base, runtimeDir, state, dir,
+    startCapture,
+    stopCapture,
+    beginLogin,
+    ensureRunning,
+    apiKey,
+    checkOnce,
+    bindHost: config.host,
+    logout,
+    syncModelsToDsh,
+    modelSelectionView,
+    setEnabledModels,
+    llmCatalogView,
+  });
+  const setupWeb = (host) => {
+    host.effect(() => {
+      // Routes under a non-/api prefix are owned by us: we run same-origin + loopback Host
+      // checks inside settingsHandler. Also mount an /api/mcloud-proxy alias (protected by
+      // DSH's default `required` auth for callers that already hold a session cookie).
+      const off1 = host.webServer.register({ kind: 'prefix', path: '/mcloud-proxy', handler: settingsHandler, auth: 'anonymous' });
+      let off2 = null;
+      try { off2 = host.webServer.register({ kind: 'prefix', path: '/api/mcloud-proxy', handler: settingsHandler }); } catch { /* prefix collision */ }
+      return () => { try { off1(); } catch {} try { off2 && off2(); } catch {} };
+    }, 'mcloud-proxy: settings api');
+  };
+  if (typeof ctx.inject === 'function') {
+    try { ctx.inject(['webServer'], setupWeb); } catch { /* minimal host */ }
+  }
+
+  // ---- background health loop --------------------------------------------
+  const intervalMs = Math.max(60, Number(config.healthIntervalSec) || 600) * 1000;
+  let checking = false;
+  const tick = async () => {
+    if (disposed || checking || captureChild) return;
+    checking = true;
+    try { await checkOnce({ captureIfExpired: config.autoCapture !== false }); }
+    catch (e) { state.lastError = e.message; save(); }
+    finally { checking = false; }
+  };
+  const timer = setInterval(tick, intervalMs);
+  if (timer.unref) timer.unref();
+  cleanups.push(() => clearInterval(timer));
+  const boot = setTimeout(tick, 2500);
+  if (boot.unref) boot.unref();
+  cleanups.push(() => clearTimeout(boot));
+
+  // On plugin dispose, close only the helper window; leave the proxy serving as the user deployed it.
+  const dispose = () => {
+    disposed = true;
+    clearInterval(timer);
+    clearTimeout(boot);
+    const child = captureChild;
+    const port = capturePort;
+    const daily = captureDaily;
+    const targetId = captureTargetId;
+    captureChild = null;
+    capturePort = 0;
+    captureTargetId = '';
+    try { fs.unlinkSync(markerPath); } catch {}
+    if (child) { try { child.kill(); } catch {} }
+    if (port) {
+      if (daily) closeTarget(port, targetId).catch(() => {});
+      else closeBrowser(port).catch(() => {});
+    }
+  };
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => { dispose(); for (const fn of cleanups) { try { fn(); } catch {} } });
+  }
+  log('ready; runtime', runtimeDir, 'base', base);
+}
