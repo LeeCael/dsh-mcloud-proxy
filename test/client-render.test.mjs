@@ -30,6 +30,7 @@ const calls = [];
 const copied = [];
 const summaryPayload = {
   ok: true,
+  pluginVersion: '1.2.0',
   config: {
     runtimeDir: '<runtimeDir>', host: '127.0.0.1', port: 8787,
     base: 'http://127.0.0.1:8787', apiKeyEnv: 'MCLOULD_API_KEY', model: 'deepseek-v4.1-flash',
@@ -75,6 +76,7 @@ globalThis.fetch = async (url, opts = {}) => {
     if (b.action === 'login') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, waiting: true, message: '已打开独立浏览器窗口，请在该窗口登录中国移动云盘' }) };
     if (b.action === 'reasoning') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '深度思考已生效：测试', result: { httpStatus: 200, elapsedMs: 1234, reasoningChars: 120, contentChars: 60, attempts: 1 } }) };
     if (b.action === 'logout') { setLoggedIn(false); return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '退出登录完成。已清除令牌。' }) }; }
+    if (b.action === 'checkUpdate') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, current: '1.2.0', latest: '1.3.0', updateAvailable: true, commit: 'a'.repeat(40), installTarget: 'github:LeeCael/dsh-mcloud-proxy#' + 'a'.repeat(40), repoUrl: 'https://github.com/LeeCael/dsh-mcloud-proxy', message: '有新版本 1.3.0（当前 1.2.0）。' }) };
     if (b.action === 'syncModels') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '已将 12 个中国移动模型写入 DSH 模型选择器' }) };
     return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '操作成功: ' + b.action }) };
   }
@@ -142,7 +144,7 @@ const outTree = JSON.stringify(tree);
 assert.ok(outTree.includes('登录中国移动云盘'), 'login card title shown');
 assert.ok(outTree.includes('手机号验证码或扫码登录') || outTree.includes('登录页'), 'login explanation shown');
 let buttons = findButtons(tree);
-assert.equal(buttons.length, 2, 'logged-out should show 登录 + 复制登录链接, got: ' + buttons.map((b) => JSON.stringify(b.props.children)).join(' | '));
+assert.equal(buttons.length, 3, 'logged-out should show 登录 + 复制登录链接 + 检查更新, got: ' + buttons.map((b) => JSON.stringify(b.props.children)).join(' | '));
 const loginBtn = buttons.find((b) => String(b.props.className || '').includes('mcp_login_btn'));
 assert.ok(loginBtn, 'login button exists');
 const copyLinkBtn = buttons.find((b) => b.props['data-action'] === 'copy-login-link');
@@ -151,8 +153,10 @@ assert.ok(JSON.stringify(copyLinkBtn.props.children).includes('复制登录链�
 for (const forbidden of ['退出登录', '深度思考自检', '启动代理', '停止代理', '捕获登录凭据', '获取模型并同步到 DSH', '检查凭据']) {
   assert.ok(!buttons.some((b) => JSON.stringify(b.props.children).includes(forbidden)), 'logged-out must not show button: ' + forbidden);
 }
-assert.equal(findCards(tree).length, 1, 'logged-out shows exactly one card (login)');
-assert.ok(JSON.stringify(findCards(tree)[0]).includes('登录中国移动云盘'), 'the only card is the login card');
+assert.equal(findCards(tree).length, 2, 'logged-out shows login card + update card');
+assert.ok(JSON.stringify(findCards(tree)[0]).includes('登录中国移动云盘'), 'first card is the login card');
+assert.ok(outTree.includes('插件版本与更新') && outTree.includes('1.2.0'), 'update card shows current plugin version when logged out');
+assert.ok(buttons.some((b) => b.props['data-action'] === 'check-update'), 'check-update button exists when logged out');
 assert.ok(!outTree.includes('189****5196'), 'no account info when logged out');
 
 // ---- 1b. Copy login link copies the MCloud login URL to the clipboard ----
@@ -193,9 +197,28 @@ assert.ok(inTree.includes('部署配置'), 'config section shown');
 assert.ok(!inTree.includes('sk-'), 'no api key text');
 buttons = findButtons(tree);
 const labels = buttons.map((b) => JSON.stringify(b.props.children));
-for (const wanted of ['退出登录', '深度思考自检', '启动代理', '停止代理', '捕获登录凭据', '获取模型并同步到 DSH', '刷新']) {
+for (const wanted of ['退出登录', '深度思考自检', '启动代理', '停止代理', '捕获登录凭据', '获取模型并同步到 DSH', '刷新', '检查更新']) {
   assert.ok(labels.some((l) => l.includes(wanted)), 'logged-in should show: ' + wanted + ' in ' + labels.join(' | '));
 }
+
+// ---- 3b. Check update: posts action=checkUpdate, shows new version + copy target ----
+const checkUpdateBtn = buttons.find((b) => b.props['data-action'] === 'check-update');
+assert.ok(checkUpdateBtn, 'check-update button present when signed in');
+calls.length = 0;
+await checkUpdateBtn.props.onClick();
+await settle(50);
+assert.ok(calls.some((c) => c.body && JSON.parse(c.body).action === 'checkUpdate'), 'checkUpdate action posted');
+resetHooks();
+tree = renderNode(Comp({}));
+assert.ok(JSON.stringify(tree).includes('有新版本 1.3.0'), 'update result shown');
+const copyTargetBtn = findButtons(tree).find((b) => b.props['data-action'] === 'copy-install-target');
+assert.ok(copyTargetBtn, 'copy install target button appears when update available');
+await copyTargetBtn.props.onClick();
+await settle(20);
+assert.equal(copied[copied.length - 1], 'github:LeeCael/dsh-mcloud-proxy#' + 'a'.repeat(40), 'clipboard receives pinned install target');
+resetHooks();
+tree = renderNode(Comp({}));
+buttons = findButtons(tree);
 
 // ---- 4. Reasoning result sits right under its button; no bottom-of-page feedback ----
 const reasoningBtn = buttons.find((b) => JSON.stringify(b.props.children).includes('深度思考自检'));
@@ -249,7 +272,7 @@ resetHooks();
 tree = renderNode(Comp({}));
 // after logout the backend summary reports logged out; only login + copy-link again
 buttons = findButtons(tree);
-assert.equal(buttons.length, 2, 'back to login-only view after logout (登录 + 复制登录链接)');
+assert.equal(buttons.length, 4, 'back to login view after logout (登录 + 复制登录链接 + 检查更新 + 复制更新安装目标)');
 assert.ok(JSON.stringify(buttons.map((b) => b.props.children)).includes('登录'), 'the login button is back');
 assert.ok(JSON.stringify(tree).includes('登录中国移动云盘'));
 

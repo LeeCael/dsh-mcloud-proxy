@@ -106,6 +106,15 @@ window.__ModuleLoader__.load({
         },
         hint: '「登录」会打开一个独立的隔离浏览器窗口完成云盘登录，捕获时插件只在该窗口的页面主世界观察页面自己发出的登录凭据，不读取密码或其它数据；明文只写入代理自己的 config.json。登录成功后窗口自动关闭。',
         models: '可用模型',
+        updateTitle: '插件版本与更新',
+        currentVersion: '当前版本',
+        checkUpdate: '检查更新',
+        checkingUpdate: '正在检查…',
+        updateHint: '只在点击时联网读取 GitHub 仓库 main 分支的版本号，不会自动下载或执行代码。',
+        copyInstallTarget: '复制更新安装目标',
+        copyInstallTargetDone: '已复制更新安装目标：',
+        copyInstallTargetFail: '复制失败，请手动复制：',
+        repoLink: '打开 GitHub 仓库',
       },
       en: {
         nav: 'MCloud AI proxy',
@@ -195,6 +204,15 @@ window.__ModuleLoader__.load({
         },
         hint: 'Sign-in opens the MCloud page in a new tab of your system default browser without restarting it or signing you out. After signing in, click "Capture login credential" to save the token. The hook only observes credentials the page itself sends in that tab; plaintext is written only to the proxy config.json.',
         models: 'Available models',
+        updateTitle: 'Plugin version & updates',
+        currentVersion: 'Current version',
+        checkUpdate: 'Check for updates',
+        checkingUpdate: 'Checking…',
+        updateHint: 'Only contacts GitHub when clicked, to read the version on the main branch. Nothing is downloaded or executed automatically.',
+        copyInstallTarget: 'Copy update install target',
+        copyInstallTargetDone: 'Update install target copied: ',
+        copyInstallTargetFail: 'Copy failed — copy manually: ',
+        repoLink: 'Open GitHub repo',
       },
     };
 
@@ -282,6 +300,9 @@ window.__ModuleLoader__.load({
       const [loginNote, setLoginNote] = useState('');
       const [copyNote, setCopyNote] = useState('');
       const [selectedModels, setSelectedModels] = useState(null);
+      const [updateBusy, setUpdateBusy] = useState(false);
+      const [updateResult, setUpdateResult] = useState(null);
+      const [updateCopyNote, setUpdateCopyNote] = useState('');
       const [modelsDirty, setModelsDirty] = useState(false);
 
       const load = useCallback(async () => {
@@ -355,6 +376,7 @@ window.__ModuleLoader__.load({
       };
 
       const groupOf = (action) => (
+        action === 'checkUpdate' ? 'update' :
         action === 'reasoning' ? 'reasoning'
           : (action === 'syncModels' || action === 'setModels' ? 'sync'
             : (action === 'logout' ? 'logout'
@@ -430,6 +452,50 @@ window.__ModuleLoader__.load({
           } catch (e) { ok = false; }
         }
         setCopyNote(ok ? (t('copyLoginLinkDone') + link) : (t('copyLoginLinkFail') + link));
+      };
+
+      const runCheckUpdate = async () => {
+        if (updateBusy) return;
+        setUpdateBusy(true);
+        setUpdateResult(null);
+        setUpdateCopyNote('');
+        try {
+          const r = await api('/action', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action: 'checkUpdate' }),
+            timeout: 30000,
+          });
+          setUpdateResult(r);
+        } catch (e) {
+          setUpdateResult({ ok: false, message: t('failed') + ': ' + e.message });
+        } finally { setUpdateBusy(false); }
+      };
+
+      const copyInstallTarget = async () => {
+        const target = String((updateResult && updateResult.installTarget) || '');
+        if (!target) return;
+        let ok = false;
+        try {
+          if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(target);
+            ok = true;
+          }
+        } catch (e) { ok = false; }
+        if (!ok) {
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = target;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.left = '-9999px';
+            document.body.appendChild(ta);
+            ta.select();
+            ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+          } catch (e) { ok = false; }
+        }
+        setUpdateCopyNote(ok ? (t('copyInstallTargetDone') + target) : (t('copyInstallTargetFail') + target));
       };
 
       const cfg = data && data.config;
@@ -571,6 +637,23 @@ window.__ModuleLoader__.load({
             h('h3', null, t('config')),
             h('div', { className: 'mcp_grid' }, configRows.map(([k, v]) => h('div', { className: 'mcp_row', key: k }, h('span', { className: 'mcp_key' }, k), h('span', { className: 'mcp_val' }, v)))),
           ),
+        ) : null,
+        data ? h('section', { className: 'mcp_card', 'data-card': 'update' },
+          h('h3', null, t('updateTitle')),
+          h('div', { className: 'mcp_row' },
+            h('span', { className: 'mcp_key' }, t('currentVersion')),
+            h('span', { className: 'mcp_val', 'data-plugin-version': 'true' }, String(data.pluginVersion || (health && health.pkgVersion) || '-'))),
+          h('div', { className: 'mcp_actions', style: { marginTop: 10 } },
+            h('button', { className: 'mcp_btn mcp_primary', type: 'button', 'data-action': 'check-update', disabled: updateBusy, onClick: runCheckUpdate },
+              updateBusy ? t('checkingUpdate') : t('checkUpdate')),
+            updateResult && updateResult.updateAvailable && updateResult.installTarget
+              ? h('button', { className: 'mcp_btn', type: 'button', 'data-action': 'copy-install-target', onClick: copyInstallTarget }, t('copyInstallTarget'))
+              : null,
+            h('a', { className: 'mcp_btn', href: 'https://github.com/LeeCael/dsh-mcloud-proxy', target: '_blank', rel: 'noreferrer', style: { textDecoration: 'none' } }, t('repoLink')),
+          ),
+          updateResult ? h('div', { className: 'mcp_msg ' + (updateResult.ok ? (updateResult.updateAvailable ? '' : 'ok') : 'err'), 'data-feedback-group': 'update' }, updateResult.message || '') : null,
+          updateCopyNote ? h('div', { className: 'mcp_msg', 'data-feedback-group': 'update-copy' }, updateCopyNote) : null,
+          h('p', { className: 'mcp_hint' }, t('updateHint')),
         ) : null,
         confirmLogout ? h('div', { className: 'mcp_modal', role: 'dialog', 'aria-modal': 'true', 'data-dialog': 'logout-confirm',
           onClick: (e) => { if (e && e.target === e.currentTarget) setConfirmLogout(false); } },

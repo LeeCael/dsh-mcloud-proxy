@@ -8,6 +8,7 @@ import { defaultDataDir, httpJson, maskAccount, proxyHealth as probeHealth, laun
 import { probeReasoning } from './lib/probe.js';
 import { closeBrowser, closeTarget, resolveBrowser, wipeBrowserProfile } from './lib/browser.js';
 import { createSettingsApi } from './lib/api.js';
+import { checkForUpdate, localPluginVersion } from './lib/update.js';
 import {
   PROVIDER_ROW_ID, getService, toPiAiModels, syncApiKeyCredential, upsertProviderRow, removeProviderRow, fetchProxyModels,
 } from './lib/provider-sync.js';
@@ -775,6 +776,17 @@ export function apply(ctx, rawConfig = {}) {
     },
   });
 
+  register({
+    name: 'mcloud_proxy_check_update',
+    description: '检查 dsh-mcloud-proxy 插件是否有新版本：联网读 GitHub 仓库 LeeCael/dsh-mcloud-proxy main 分支的 package.json version，与本地版本比较。只报告结论与更新方式，不自动下载或执行任何代码。',
+    parameters: { type: 'object', additionalProperties: false, properties: {} },
+    output: outSchema,
+    async execute() {
+      const r = await checkForUpdate();
+      return { text: r.message };
+    },
+  });
+
   registerTools(ctx);
   if (!toolsRegistered && typeof ctx.inject === 'function') {
     try { ctx.inject(['tools'], registerTools); } catch { /* host without tools service */ }
@@ -795,6 +807,8 @@ export function apply(ctx, rawConfig = {}) {
     modelSelectionView,
     setEnabledModels,
     llmCatalogView,
+    pluginVersion: localPluginVersion(),
+    checkForUpdate,
   });
   let webRegistered = false;
   const setupWeb = (host) => {

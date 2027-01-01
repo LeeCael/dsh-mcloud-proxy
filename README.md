@@ -13,7 +13,7 @@
 ## 功能
 
 - **托管运行时**：插件启动时检查 `http://127.0.0.1:8787/health`，未运行则用本机 Node 后台拉起 `server.mjs`（日志追加到 `server.log` / `server.log.err`）。不修改代理源码，不改 `config.json` 的其它字段。
-- **登录 / 退出登录（分享给他人时也不会自动弹窗）**：设置页未登录时**只显示「登录」「复制登录链接」两个按钮**，其余状态与操作全部隐藏。点「登录」会启动一个**插件自建的独立浏览器窗口**（`<dataDir>/browser-profile`，与你日常浏览器的账号、Cookie、书签、扩展完全隔离），带仅绑定 `127.0.0.1` 的回环 DevTools 端口，并在页面第一个请求前注入主世界钩子：
+- **登录 / 退出登录（分享给他人时也不会自动弹窗）**：设置页未登录时**只显示「登录」「复制登录链接」两个操作按钮**（另有「插件版本与更新」卡片），其余状态与操作全部隐藏。点「登录」会启动一个**插件自建的独立浏览器窗口**（`<dataDir>/browser-profile`，与你日常浏览器的账号、Cookie、书签、扩展完全隔离），带仅绑定 `127.0.0.1` 的回环 DevTools 端口，并在页面第一个请求前注入主世界钩子：
   - 只观察页面自己已经发出的 `Authorization: Basic …` 请求头（fetch/XHR）或登录 JSON 响应里的 `token` / `authToken`；不读密码、不读 Cookie、不碰其它标签页。
   - 把观测结果发给代理 `POST /setup`，再调用 `GET /setup/test` 让上游确认新令牌真的可用；校验失败会回滚旧凭据。
   - 成功后自动**把模型与 `MCLOULD_API_KEY` 写入 DSH 原生模型选择器**（提供方「中国移动」/ `mclould`，只列当前账号 `available` 的 12 个模型），关闭这个独立浏览器窗口，设置页轮询到已登录后展开全部按钮。结果只保留账号掩码与到期时间，不落盘明文凭据（明文只进入代理自己的 `config.json`）。
@@ -22,6 +22,7 @@
 - **退出登录**：点「退出登录」先弹出确认对话框（「确定要退出登录吗？」+「取消 / 确认退出登录」），确认后才清掉代理 `config.json` 与内存中的账号/令牌（重启代理使旧令牌失效）、从 DSH 模型选择器移除「中国移动」路由，并清理插件自建的隔离浏览器目录（`<dataDir>/browser-profile`）。**不碰日常浏览器的配置、Cookie 与其它站点登录态**，不影响其它模型提供方。
 - **模型选择器同步**：登录成功自动执行，也可在已登录页面手动点「获取模型并同步到 DSH」。按宿主世代经 `credentials` + `configEditor`（0.3+ 独立 provider 行、0.1.7–0.2.2 字典合并）或 `settings` 命名空间（0.1.6 及更早）写入，不直接手改 `cordis.patch.yml`；模型列表来自代理 `/v1/models`，自动过滤 `available: false` 的目录占位模型。
   - **选择在 DSH 中显示的模型**：已登录页提供复选框列表，默认全部勾选；取消勾选后点「保存模型选择」，插件只把勾选的模型写入 DSH 模型选择器（选择保存在 `<dataDir>/enabled-models.json`，重启后保留）。
+- **检查更新**：设置页底部「插件版本与更新」卡片显示当前版本，点「检查更新」才联网读取 GitHub 仓库 `LeeCael/dsh-mcloud-proxy` main 分支 `package.json` 的版本号并做 semver 比较（仓库无 release/tag，以 main 为准）；有新版时给出钉最新提交哈希的安装目标（可一键复制，如 `github:LeeCael/dsh-mcloud-proxy#<sha>`，在 DSH 插件页重新安装或执行 `plugin_manager install_bundle target=…` 更新），已是最新或检查失败都会明确提示。**不会静默联网、不会自动下载或执行代码**，也没有启动自动检查。Host 工具 `mcloud_proxy_check_update` 复用同一逻辑。
 - **深度思考自检**：通过代理 OpenAI 兼容路由发一条需要推理的题，带 `reasoning_effort`，统计上游是否返回了 `reasoning_content`（最多尝试 3 道题，因为上游会对简单题自适应跳过推理）。
 
 ## 提供的工具（Host 侧，`apply` 时注册）
@@ -34,6 +35,7 @@
 | `mcloud_proxy_login` | 打开独立隔离浏览器窗口等待用户登录，自动捕获并校验凭据后同步 DSH 模型并关闭窗口；返回掩码账号与到期时间 |
 | `mcloud_proxy_logout` | 退出登录：清代理令牌、刷掉旧会话、清除隔离浏览器登录态、从 DSH 移除中国移动路由 |
 | `mcloud_proxy_sync_models` | 把代理的可用模型与 `MCLOULD_API_KEY` 同步到 DSH 模型选择器（可重复执行） |
+| `mcloud_proxy_check_update` | 检查插件是否有新版本（联网读 GitHub main 的版本号并比较，只报告结论与更新方式，不自动下载执行） |
 | `mcloud_proxy_reasoning_check` | 验证某个界面档位（`xhigh`/`max` 映射为 `high`）是否真正返回思考内容 |
 
 ## 配置（`cordis.patch.yml` 里的 `mcloud-proxy` 行）
@@ -109,11 +111,12 @@
 - 在受限的沙箱会话里，Chrome/Edge 可能因进程令牌限制无法启动（stderr 出现 `crash server failed to launch` / `platform_channel` 拒绝访问），此时请在正常桌面环境下的 DSH 中重试。
 - 推理探针观察到上游模型会对部分题目自适应跳过思考（返回空 `reasoning_content`），所以探针最多换 3 道题并在结果中报告尝试次数与单次思考字数；单次为空不等于深度思考未开启。
 - 本机验证：
+  - `node test/update.test.mjs`：检查更新单测（mock fetch：semver 比较含 prerelease、有新版钉哈希目标、已是最新、本地高于远端、拿不到哈希、HTTP/网络/版本解析失败）。
   - `node test/compat.test.mjs`：跨代兼容单测（mock 多代 `configEditor` / `settings` / `credentials` / `tools` / `webServer` / client 服务，含迁移顺序、写入失败回滚恢复、settings 世代 set/unset）。
   - `node test/hook.unit.mjs`：主世界钩子的 9 项单测（fetch/XHR/JSON.parse/域名边界/去重）。
   - `node test/provider-logout.test.mjs`：模型目录转换（过滤 unavailable、六档 reasoningEfforts、baseURL 规范化）与退出登录清理（令牌/会话/模型路由）的 mock 单测。
-  - `node test/stub.test.mjs`：7 个 Agent 工具在真实代理上的实测（含 `high` 与 `xhigh→high` 深度思考探针）。
+  - `node test/stub.test.mjs`：8 个 Agent 工具在真实代理上的实测（含 `high` 与 `xhigh→high` 深度思考探针）。
   - `node test/settings-api.test.mjs`：Settings HTTP API 的单测 + 回环 HTTP 往返 + 跨源拒绝（需实时代理/凭据可用）。
-  - `node test/client-render.test.mjs`：浏览器端 `client.js` 在 stub React 下的渲染测试：未登录仅「登录」+「复制登录链接」两个按钮、点「复制登录链接」把 `https://yun.139.com/w/#/` 写入剪贴板、点登录发 `action=login`、登录后显示全部操作与 DSH 模型目录、反馈位于触发按钮下方、点「退出登录」弹出 `role=dialog` 确认对话框（取消不发请求，确认才发 `logout`）后回到仅登录视图。
+  - `node test/client-render.test.mjs`：浏览器端 `client.js` 在 stub React 下的渲染测试：未登录仅「登录」+「复制登录链接」两个操作按钮（另有版本与更新卡片，含当前版本号与「检查更新」）、点「复制登录链接」把 `https://yun.139.com/w/#/` 写入剪贴板、点登录发 `action=login`、登录后显示全部操作与 DSH 模型目录、反馈位于触发按钮下方、点「检查更新」发 `action=checkUpdate` 并显示新版本与可复制的钉版安装目标；点「退出登录」弹出 `role=dialog` 确认对话框（取消不发请求，确认才发 `logout`）后回到登录视图。
   - `node test/capture.test.mjs`（需 Electron run-as-node / Node 22+）：本地 mock 代理 + mock 云盘页面 + 真实 Edge/Chrome headless，验证 `authorization:fetch` 与 `token:json` 两条捕获路径及结果不含明文凭据。
   - `node test/mock-cdp.test.mjs`（需 Node 22+ / Electron run-as-node）：模拟 CDP 的注入/绑定/导航/超时路径测试。
