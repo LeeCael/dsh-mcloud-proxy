@@ -13,7 +13,9 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const { useState, useEffect, useCallback } = React;
     const NS = 'settings.mcloudProxy';
-    const inject = ['slots', 'locale'];
+    // Only slots is a hard dependency; locale is picked up opportunistically in
+    // apply() so hosts without a locale service still load the settings page.
+    const inject = ['slots'];
 
     const DICT = {
       zh: {
@@ -585,15 +587,40 @@ window.__ModuleLoader__.load({
     }
 
     function apply(ctx) {
-      const t = ctx.locale.bind(NS);
-      ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }), 'mcloud-proxy: locale');
-      ctx.slots.inject('settings.section', () => ctx.slots.register({
+      // Capability-detected across host generations: locale is optional (the page
+      // carries its own dict), slots may arrive via ctx.slots or ctx.get('slots'),
+      // and slots.inject may not exist on older hosts (register directly then).
+      const getSvc = (name) => {
+        try { if (ctx && typeof ctx.get === 'function' && ctx.get(name)) return ctx.get(name); } catch {}
+        try { return ctx ? ctx[name] : undefined; } catch { return undefined; }
+      };
+      const locale = getSvc('locale');
+      let t = (key) => DICT.zh[key] || key;
+      if (locale && typeof locale.bind === 'function') {
+        try { t = locale.bind(NS); } catch {}
+      }
+      if (locale && typeof locale.register === 'function') {
+        const registerDict = () => locale.register(NS, { zh: DICT.zh, en: DICT.en });
+        try {
+          if (ctx && typeof ctx.effect === 'function') ctx.effect(registerDict, 'mcloud-proxy: locale');
+          else registerDict();
+        } catch {}
+      }
+      const slots = getSvc('slots');
+      if (!slots || typeof slots.register !== 'function') return;
+      const registerSection = () => slots.register({
         name: 'settings.section',
         id: 'mcloud-proxy',
         order: 40,
         label: () => t('nav'),
         locale: NS,
-      }, () => h(SettingsPage)));
+      }, () => h(SettingsPage));
+      try {
+        if (typeof slots.inject === 'function') slots.inject('settings.section', registerSection);
+        else registerSection();
+      } catch {
+        try { registerSection(); } catch {}
+      }
     }
     exports.apply = apply;
     exports.inject = inject;

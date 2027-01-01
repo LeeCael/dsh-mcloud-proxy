@@ -20,7 +20,7 @@
   - `autoCapture` 默认 `false`：未登录时后台健康检查不会自行弹窗；只有用户点击「登录」才打开窗口。已登录时如需在凭据失效/临期前自动续期，可在配置里显式设 `autoCapture: true`。
   - 「复制登录链接」把 `https://yun.139.com/w/#/` 复制到剪贴板，方便在其它浏览器或手机上打开。
 - **退出登录**：点「退出登录」先弹出确认对话框（「确定要退出登录吗？」+「取消 / 确认退出登录」），确认后才清掉代理 `config.json` 与内存中的账号/令牌（重启代理使旧令牌失效）、从 DSH 模型选择器移除「中国移动」路由，并清理插件自建的隔离浏览器目录（`<dataDir>/browser-profile`）。**不碰日常浏览器的配置、Cookie 与其它站点登录态**，不影响其它模型提供方。
-- **模型选择器同步**：登录成功自动执行，也可在已登录页面手动点「获取模型并同步到 DSH」。通过 DSH 的 `credentials` 与 `configEditor` 服务写入，不直接手改 `cordis.patch.yml`；模型列表来自代理 `/v1/models`，自动过滤 `available: false` 的目录占位模型。
+- **模型选择器同步**：登录成功自动执行，也可在已登录页面手动点「获取模型并同步到 DSH」。按宿主世代经 `credentials` + `configEditor`（0.3+ 独立 provider 行、0.1.7–0.2.2 字典合并）或 `settings` 命名空间（0.1.6 及更早）写入，不直接手改 `cordis.patch.yml`；模型列表来自代理 `/v1/models`，自动过滤 `available: false` 的目录占位模型。
   - **选择在 DSH 中显示的模型**：已登录页提供复选框列表，默认全部勾选；取消勾选后点「保存模型选择」，插件只把勾选的模型写入 DSH 模型选择器（选择保存在 `<dataDir>/enabled-models.json`，重启后保留）。
 - **深度思考自检**：通过代理 OpenAI 兼容路由发一条需要推理的题，带 `reasoning_effort`，统计上游是否返回了 `reasoning_content`（最多尝试 3 道题，因为上游会对简单题自适应跳过推理）。
 
@@ -67,6 +67,40 @@
 3. 在设置页点「登录」：插件启动一个独立隔离浏览器窗口（空白配置，不带你的日常账号与数据）并打开中国移动云盘；在该窗口用手机号验证码或扫码登录，凭据会被立刻捕获、经代理校验后自动同步 12 个模型到 DSH 模型选择器，然后窗口自动关闭。是否在临期时自动弹窗续期由 `autoCapture` 控制（默认关）。
 4. 在 DSH 的模型设置里选择 `中国移动` → `DeepSeek V4.1 Flash`，界面档位选 `高`/`xhigh`/`max`；由插件写入的 provider 行已带 `reasoning: high` 与六档 `reasoningEfforts` 映射。
 
+## DSH 版本兼容
+
+`engines.dsh`：`>=0.0.1-rc.5 <0.5.0-0`。插件按宿主能力探测分流，不依赖单一世代的 API：
+
+- **0.3.0 起**：模型路由写成独立的 `@deepseek-ai/dsh-llm-pi-ai/provider` 行（`llm-pi-ai-mcloud-provider`），经 `configEditor.insert/editRow/remove` 管理；升级前遗留的旧字典路由会在同步时先清理、失败时回滚恢复，不会重复注册。
+- **0.1.7 – 0.2.2**：`configEditor` 只有 `entries/configuration/edit`，路由合并进 `llm-pi-ai` 行的 `config.providers.mclould`（保留其它 provider，不整段替换）。
+- **0.1.6 及更早**：没有 `configEditor` 服务，路由改写 `settings` 的 `llm-pi-ai` 命名空间（`settings.mutate` 只动 `providers.mclould` 一个键）；退出登录同样清理。
+- 工具、凭据、设置路由、client 设置页均为可选服务探测：`tools` / `credentials` / `webServer`（0.0.1-rc.2 前叫 `httpServer`）/ `slots` / `locale` 缺失或形态不同时降级而不是整插件挂载失败；设置路由的 `auth: 'anonymous'` 字段在不支持的旧宿主上会被去掉重试，插件自有的回环/同源校验始终保留。
+
+下表为 2027-01-01 的隔离实测（每代独立 `DSH_HOME` + web profile，本地目录安装插件，假代理 mock 模型同步，未登录真实中国移动云盘）：安装接受、启动挂载、设置路由可达、mock 同步后模型目录注册「中国移动」、退出登录清理路由、移除插件，全部通过才记 PASS。
+
+| DSH 版本 | 结果 | 路由写入方式 |
+| --- | --- | --- |
+| 0.0.1-rc.5 | PASS | settings 命名空间 |
+| 0.1.0-rc.8 | PASS | settings 命名空间 |
+| 0.1.2-rc.1 | PASS | settings 命名空间 |
+| 0.1.5-rc.3 | PASS | settings 命名空间 |
+| 0.1.6-alpha.2 | PASS | settings 命名空间 |
+| 0.1.7-alpha.1 | PASS | `providers` 字典合并 |
+| 0.1.7-rc.2 | PASS | `providers` 字典合并 |
+| 0.2.1-rc.5 | PASS | `providers` 字典合并 |
+| 0.2.2-rc.5 | PASS | `providers` 字典合并 |
+| 0.3.0-rc.5 | PASS | 独立 provider 行 |
+| 0.4.0-rc.2 | PASS | 独立 provider 行 |
+| 0.4.1-alpha.2 | PASS | 独立 provider 行 |
+
+另外实测了同一 `DSH_HOME`/profile 从 0.2.2-rc.5 升级到 0.3.0-rc.5：旧字典路由先被新宿主读到，同步后迁移为独立 provider 行、字典键清空，路由不重复；退出登录后无残留。
+
+下限说明：0.0.1-rc.1 / rc.2 的宿主依赖 `@deepseek-ai/dsh-agent-tool-mode` 已不在 npm registry 上（404），宿主本身无法安装，故下限取最早可安装且实测通过的 0.0.1-rc.5。表内未逐个列出的中间版本未单独实测，靠同一能力分流覆盖。旧版本宿主的 cordis 依赖是 caret 范围，今天直接 npm 安装可能解析到不兼容的新版 cordis 导致宿主自身起不来（与本插件无关）；实测时按当年版本 pin 了 cordis 系列依赖复现当时的解析结果。client 设置页未做真实浏览器逐代渲染验证，证据为 client 单测 + 各代 Host 路由可达。
+
+## 灵感来源 / 致谢
+
+本插件的灵感来自 UP 主 **LZP665** 的 B 站视频 [https://b23.tv/sJSijaA](https://b23.tv/sJSijaA) 及其项目 [lzp665/mc-loud-proxy](https://github.com/lzp665/mc-loud-proxy)，感谢原作者的分享。本插件是受其启发的独立实现，并非原作者的官方作品。
+
 ## 已知限制与实测状态
 
 - 登录窗口需要用户交互（扫码或验证码）；插件不能替你输入密码或验证码。
@@ -75,6 +109,7 @@
 - 在受限的沙箱会话里，Chrome/Edge 可能因进程令牌限制无法启动（stderr 出现 `crash server failed to launch` / `platform_channel` 拒绝访问），此时请在正常桌面环境下的 DSH 中重试。
 - 推理探针观察到上游模型会对部分题目自适应跳过思考（返回空 `reasoning_content`），所以探针最多换 3 道题并在结果中报告尝试次数与单次思考字数；单次为空不等于深度思考未开启。
 - 本机验证：
+  - `node test/compat.test.mjs`：跨代兼容单测（mock 多代 `configEditor` / `settings` / `credentials` / `tools` / `webServer` / client 服务，含迁移顺序、写入失败回滚恢复、settings 世代 set/unset）。
   - `node test/hook.unit.mjs`：主世界钩子的 9 项单测（fetch/XHR/JSON.parse/域名边界/去重）。
   - `node test/provider-logout.test.mjs`：模型目录转换（过滤 unavailable、六档 reasoningEfforts、baseURL 规范化）与退出登录清理（令牌/会话/模型路由）的 mock 单测。
   - `node test/stub.test.mjs`：7 个 Agent 工具在真实代理上的实测（含 `high` 与 `xhigh→high` 深度思考探针）。

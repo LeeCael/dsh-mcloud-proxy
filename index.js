@@ -9,13 +9,17 @@ import { probeReasoning } from './lib/probe.js';
 import { closeBrowser, closeTarget, resolveBrowser, wipeBrowserProfile } from './lib/browser.js';
 import { createSettingsApi } from './lib/api.js';
 import {
-  PROVIDER_ROW_ID, toPiAiModels, syncApiKeyCredential, upsertProviderRow, removeProviderRow, fetchProxyModels,
+  PROVIDER_ROW_ID, getService, toPiAiModels, syncApiKeyCredential, upsertProviderRow, removeProviderRow, fetchProxyModels,
 } from './lib/provider-sync.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER = path.join(HERE, 'lib', 'capture-runner.mjs');
 
-export const inject = ['tools', 'credentials', 'webServer'];
+// No hard service dependencies: generations/profiles differ in which services exist
+// (headless has no webServer, early hosts may lack credentials), and a hard inject
+// would keep the whole plugin from mounting. Each service is picked up when present
+// (directly, or via ctx.inject below) and every use is capability-checked.
+export const inject = [];
 export const name = 'mcloud-proxy';
 
 const DEFAULTS = {
@@ -84,6 +88,24 @@ export function apply(ctx, rawConfig = {}) {
   const markerPath = path.join(dir, 'capture.pid.json');
   const modelsSelectionPath = path.join(dir, 'enabled-models.json');
   const log = (...a) => { try { (ctx.logger || console).info?.('[mcloud-proxy]', ...a); } catch {} };
+  // Optional services, captured as they appear. Older Cordis generations only
+  // hand a service to fibers that declared it, so ctx.get() on the root ctx can
+  // come back empty there; ctx.inject([name]) is the cross-generation way to
+  // pick each one up without making it a hard dependency of the whole plugin.
+  const capturedServices = {};
+  const serviceCtx = {
+    get: (name) => capturedServices[name] || getService(ctx, name),
+  };
+  if (typeof ctx.inject === 'function') {
+    for (const name of ['credentials', 'configEditor', 'settings', 'llm']) {
+      try {
+        ctx.inject([name], (host) => {
+          const svc = getService(host, name);
+          if (svc) capturedServices[name] = svc;
+        });
+      } catch { /* service absent on this host/profile */ }
+    }
+  }
 
   let state = {
     startedByPlugin: false,
@@ -130,8 +152,12 @@ export function apply(ctx, rawConfig = {}) {
 
   async function apiKey() {
     try {
-      const hit = await ctx.credentials.resolve(config.apiKeyEnv);
-      if (hit && hit.value) return String(hit.value);
+      const creds = getService(serviceCtx, 'credentials');
+      if (creds && typeof creds.resolve === 'function') {
+        const hit = await creds.resolve(config.apiKeyEnv);
+        if (hit && hit.value) return String(hit.value);
+        if (typeof hit === 'string' && hit) return hit;
+      }
     } catch { /* fall through */ }
     const cfg = readRuntimeConfig(runtimeDir);
     return String(cfg.apiKey || '');
@@ -361,7 +387,7 @@ export function apply(ctx, rawConfig = {}) {
       }
     }
     const key = runtimeKey || (await apiKey());
-    const keyRes = await syncApiKeyCredential(ctx, key, config.apiKeyEnv || 'MCLOULD_API_KEY');
+    const keyRes = await syncApiKeyCredential(serviceCtx, key, config.apiKeyEnv || 'MCLOULD_API_KEY');
     if (!keyRes.synced) return { ok: false, message: 'API Key 未写入凭据存储：' + (keyRes.reason || '') };
     let list;
     try {
@@ -386,7 +412,7 @@ export function apply(ctx, rawConfig = {}) {
       const filtered = finalModels.filter((m) => wanted.has(String(m.id)));
       if (filtered.length) finalModels = filtered;
     }
-    const res = await upsertProviderRow(ctx, {
+    const res = await upsertProviderRow(serviceCtx, {
       models: finalModels,
       baseUrl: base,
       apiKeyEnv: config.apiKeyEnv || 'MCLOULD_API_KEY',
@@ -434,22 +460,26 @@ export function apply(ctx, rawConfig = {}) {
 
   /** Read DSH's registered providers/models (via ctx.llm) so status shows real catalog state. */
   async function llmCatalogView() {
-    const llm = typeof ctx.get === 'function' ? ctx.get('llm') : ctx.llm;
+    const llm = getService(serviceCtx, 'llm');
     if (!llm || typeof llm.listConfigurableProviders !== 'function') return null;
     try {
       const providers = (await llm.listConfigurableProviders()) || [];
-      const mine = providers.find((p) => p && p.provider === 'mclould');
+      const mine = providers.find((p) => p && (p.provider === 'mclould' || p.id === 'mclould' || p.route === 'mclould'));
       if (!mine) return { registered: false, models: [] };
       let models = [];
-      try {
-        const list = await llm.listModels('mclould');
-        models = (list || []).map((m) => ({ id: m.id, name: m.name || m.id }));
-      } catch (e) { return { registered: true, models: [], error: e.message }; }
+      if (typeof llm.listModels === 'function') {
+        try {
+          const list = await llm.listModels('mclould');
+          models = (list || []).map((m) => ({ id: m.id || m.model || '', name: m.name || m.id || m.model || '' })).filter((m) => m.id);
+        } catch (e) { return { registered: true, models: [], error: e.message }; }
+      }
       let reasoningSample = null;
-      try {
-        const info = await llm.resolveModelInfo('mclould', 'deepseek-v4.1-flash');
-        reasoningSample = info && info.reasoning ? { defaultEffort: info.reasoning.defaultEffort, efforts: (info.reasoning.efforts || []).map((e) => e.id) } : null;
-      } catch {}
+      if (typeof llm.resolveModelInfo === 'function') {
+        try {
+          const info = await llm.resolveModelInfo('mclould', 'deepseek-v4.1-flash');
+          reasoningSample = info && info.reasoning ? { defaultEffort: info.reasoning.defaultEffort, efforts: (info.reasoning.efforts || []).map((e) => e.id || e) } : null;
+        } catch {}
+      }
       return { registered: true, displayName: mine.displayName || '', models, reasoningSample };
     } catch (e) {
       return { registered: false, models: [], error: e.message };
@@ -499,7 +529,7 @@ export function apply(ctx, rawConfig = {}) {
         try { await wipeBrowserProfile(config).catch(() => {}); } catch {}
       }
       // 4) Remove the mclould route from DSH model selector so users don't pick a logged-out provider.
-      const rm = await removeProviderRow(ctx);
+      const rm = await removeProviderRow(serviceCtx);
       // 5) Clear plugin's local capture state.
       state.capture = null;
       state.providerSync = { ok: false, at: Date.now(), modelCount: 0, route: null, note: '已退出登录' };
@@ -591,9 +621,36 @@ export function apply(ctx, rawConfig = {}) {
   }
 
   // ---- tools -------------------------------------------------------------
-  const register = (tool) => {
-    const disposer = ctx.tools.register(tool);
-    if (typeof disposer === 'function') cleanups.push(disposer);
+  // Definitions are collected first, then registered whenever a tools service is
+  // available (immediately on current hosts, via ctx.inject on hosts where it
+  // appears later). Registration retries without the output schema for hosts
+  // whose tool shape predates it, so one incompatible field cannot kill the plugin.
+  const toolDefs = [];
+  const register = (tool) => { toolDefs.push(tool); };
+  let toolsRegistered = false;
+  const registerTools = (host) => {
+    const tools = host && getService(host, 'tools');
+    if (!tools || typeof tools.register !== 'function' || toolsRegistered) return;
+    let registered = 0;
+    for (const tool of toolDefs) {
+      try {
+        const disposer = tools.register(tool);
+        registered += 1;
+        if (typeof disposer === 'function') cleanups.push(disposer);
+      } catch (e) {
+        try {
+          const { output, ...stripped } = tool;
+          const disposer = tools.register(stripped);
+          registered += 1;
+          if (typeof disposer === 'function') cleanups.push(disposer);
+        } catch (e2) {
+          log('tool registration failed:', tool.name, (e2 && e2.message) || e2);
+        }
+      }
+    }
+    // Only latch when something actually registered, so a later ctx.inject
+    // callback with a working tools service can still retry.
+    if (registered > 0) toolsRegistered = true;
   };
 
   register({
@@ -718,6 +775,11 @@ export function apply(ctx, rawConfig = {}) {
     },
   });
 
+  registerTools(ctx);
+  if (!toolsRegistered && typeof ctx.inject === 'function') {
+    try { ctx.inject(['tools'], registerTools); } catch { /* host without tools service */ }
+  }
+
   // ---- DSH Settings HTTP surface ------------------------------------------
   const settingsHandler = createSettingsApi({
     config, base, runtimeDir, state, dir,
@@ -734,19 +796,39 @@ export function apply(ctx, rawConfig = {}) {
     setEnabledModels,
     llmCatalogView,
   });
+  let webRegistered = false;
   const setupWeb = (host) => {
-    host.effect(() => {
+    const webServer = host && (getService(host, 'webServer') || getService(host, 'httpServer'));
+    if (!webServer || typeof webServer.register !== 'function' || webRegistered) return;
+    const mount = () => {
       // Routes under a non-/api prefix are owned by us: we run same-origin + loopback Host
       // checks inside settingsHandler. Also mount an /api/mcloud-proxy alias (protected by
       // DSH's default `required` auth for callers that already hold a session cookie).
-      const off1 = host.webServer.register({ kind: 'prefix', path: '/mcloud-proxy', handler: settingsHandler, auth: 'anonymous' });
+      // `auth` is a newer-host field: older hosts ignore it, and if a host rejects the
+      // unknown field outright we retry without it (our own checks still apply).
+      let off1 = null;
+      try {
+        off1 = webServer.register({ kind: 'prefix', path: '/mcloud-proxy', handler: settingsHandler, auth: 'anonymous' });
+      } catch {
+        off1 = webServer.register({ kind: 'prefix', path: '/mcloud-proxy', handler: settingsHandler });
+      }
       let off2 = null;
-      try { off2 = host.webServer.register({ kind: 'prefix', path: '/api/mcloud-proxy', handler: settingsHandler }); } catch { /* prefix collision */ }
-      return () => { try { off1(); } catch {} try { off2 && off2(); } catch {} };
-    }, 'mcloud-proxy: settings api');
+      try { off2 = webServer.register({ kind: 'prefix', path: '/api/mcloud-proxy', handler: settingsHandler }); } catch { /* prefix collision */ }
+      // Latch only after the primary route is actually mounted, so a failed
+      // mount can still be retried when the service arrives via ctx.inject.
+      webRegistered = true;
+      return () => { try { off1 && off1(); } catch {} try { off2 && off2(); } catch {} };
+    };
+    if (host && typeof host.effect === 'function') {
+      try { host.effect(mount, 'mcloud-proxy: settings api'); return; } catch { /* fall through */ }
+    }
+    try { cleanups.push(mount()); } catch (e) { log('settings route registration failed:', (e && e.message) || e); }
   };
-  if (typeof ctx.inject === 'function') {
+  setupWeb(ctx);
+  if (!webRegistered && typeof ctx.inject === 'function') {
+    // 'httpServer' is the pre-0.0.1-rc.3 name of the same service.
     try { ctx.inject(['webServer'], setupWeb); } catch { /* minimal host */ }
+    try { ctx.inject(['httpServer'], setupWeb); } catch { /* minimal host */ }
   }
 
   // ---- background health loop --------------------------------------------

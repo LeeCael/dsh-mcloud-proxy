@@ -1,6 +1,6 @@
 {
   "name": "dsh-mcloud-proxy",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "中国移动云盘 AI 代理的 DSH 托管插件：后台拉起服务、自动捕获登录凭据、验证深度思考。",
@@ -24,7 +24,7 @@
     "test"
   ],
   "engines": {
-    "dsh": "^0.3.0-rc.5"
+    "dsh": ">=0.0.1-rc.5 <0.5.0-0"
   },
   "dsh": {
     "bundle": {
@@ -34,7 +34,7 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-client-ui-slots"
+        "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
   }

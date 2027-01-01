@@ -87,7 +87,7 @@ globalThis.window = { __ModuleLoader__: { load(entry) { loaded = entry; } } };
 new Function('window', 'document', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', SRC)(globalThis.window, globalThis.document, globalThis.fetch, globalThis.AbortController, setTimeout, clearTimeout);
 assert.ok(loaded && loaded.id === 'dsh-mcloud-proxy' && typeof loaded.factory === 'function');
 const mod = loaded.factory((name) => { if (name === 'react') return ReactStub; throw new Error('unexpected require: ' + name); });
-assert.deepEqual(mod.inject, ['slots', 'locale']);
+assert.deepEqual(mod.inject, ['slots']); // locale is opportunistic, not a hard dependency
 
 const slots = [];
 const dicts = {};
