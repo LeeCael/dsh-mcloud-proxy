@@ -44,4 +44,4 @@
 
 ## 灵感来源 / 致谢
 
-灵感来自 UP 主 **LZP665** 的 B 站视频 [https://b23.tv/sJSijaA](https://b23.tv/sJSijaA) 及其项目 [lzp665/mc-loud-proxy](https://github.com/lzp665/mc-loud-proxy)，感谢原作者的分享。本插件是受其启发的独立实现，并非原作者的官方作品。
+本插件内置了 UP 主 **LZP665** 的开源项目 [lzp665/mc-loud-proxy](https://github.com/lzp665/mc-loud-proxy) 的代理运行时（`runtime/server.mjs` 等文件来自该项目），在此基础上做了 DSH 插件封装：设置页、隔离浏览器登录、模型自动同步与版本兼容层。灵感来自他的 B 站视频 [https://b23.tv/sJSijaA](https://b23.tv/sJSijaA)，感谢原作者的分享。本插件并非原作者的官方作品，代理运行时的版权归原作者所有。
