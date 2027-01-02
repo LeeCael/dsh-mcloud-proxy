@@ -5543,7 +5543,7 @@ const server = http.createServer(async (req, res) => {
             // （实测把"思考程度"调到高，请求体仍只有 model/messages/stream）。
             // 这里按几种主流约定一并声明，客户读哪个都能命中。
             reasoning: true,
-            capabilities: { reasoning: true, streaming: true },
+            capabilities: { reasoning: true, streaming: true, vision: true }, // 本地补丁: 图片经附件路由上游识图, 各模型均可读图(2027-01-02 实测)
             supported_parameters: ['reasoning_effort', 'max_tokens', 'temperature'],
             display_name: m.description || prettyUpstreamName(m.modelType),
             paid: !!m.paid,
@@ -5575,7 +5575,7 @@ const server = http.createServer(async (req, res) => {
           object: 'model',
           owned_by: 'mcloud',
           reasoning: true,
-          capabilities: { reasoning: true, streaming: true },
+          capabilities: { reasoning: true, streaming: true, vision: true }, // 本地补丁: 图片经附件路由上游识图, 各模型均可读图(2027-01-02 实测)
           supported_parameters: ['reasoning_effort', 'max_tokens', 'temperature'],
           display_name: c.name || prettyUpstreamName(c.code),
           paid: true,                    // 目录内但当前账号不可切 → 视为需开通/付费

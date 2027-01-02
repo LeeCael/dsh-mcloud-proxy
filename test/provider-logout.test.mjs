@@ -42,6 +42,10 @@ assert.equal(toPiAiModels(apiModels, { contextWindows: { 'deepseek-v4.1-flash': 
 assert.equal(defaultContextWindow('huoshan_deepseek_v4_1_flash', 40000), 131072, 'raw upstream id also tabled');
 assert.ok(CONTEXT_WINDOW_CHOICES.includes(65536) && CONTEXT_WINDOW_CHOICES.includes(524288));
 assert.equal(MODEL_CONTEXT_WINDOWS['qwen3.8-max'], 262144);
+// every model declares image input: upstream routes attachment turns to its
+// vision model regardless of the selected chat model (measured 2027-01-02)
+assert.deepEqual(mapped[0].input, ['text', 'image']);
+assert.deepEqual(mapped[1].input, ['text', 'image']);
 assert.equal(mapped[0].reasoningEfforts.off, 'off');
 assert.equal(mapped[0].reasoningEfforts.max, 'high');
 assert.equal(mapped[0].reasoningEfforts.xhigh, 'high');

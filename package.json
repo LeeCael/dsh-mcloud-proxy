@@ -1,6 +1,6 @@
 {
   "name": "dsh-mcloud-proxy",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "description": "中国移动云盘 AI 代理的 DSH 托管插件：后台拉起服务、自动捕获登录凭据、验证深度思考。",
