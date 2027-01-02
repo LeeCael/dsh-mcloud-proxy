@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { defaultDataDir, httpJson, maskAccount, proxyHealth as probeHealth, launchProxy, readRuntimeConfig, sleep, sessionArchiveView } from './lib/proxy.js';
+import { defaultDataDir, httpJson, maskAccount, proxyHealth as probeHealth, launchProxy, readRuntimeConfig, sleep, sessionArchiveView, webSearchView } from './lib/proxy.js';
 import { probeReasoning } from './lib/probe.js';
 import { closeBrowser, closeTarget, resolveBrowser, wipeBrowserProfile } from './lib/browser.js';
 import { createSettingsApi } from './lib/api.js';
@@ -13,6 +13,7 @@ import {
   PROVIDER_ROW_ID, getService, toPiAiModels, syncApiKeyCredential, upsertProviderRow, removeProviderRow, fetchProxyModels,
   CONTEXT_WINDOW_CHOICES, defaultContextWindow,
 } from './lib/provider-sync.js';
+import { mergeSources, presentSearchCall, presentSearchResult, webSearchOutput } from './lib/web-search.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER = path.join(HERE, 'lib', 'capture-runner.mjs');
@@ -57,6 +58,13 @@ const DEFAULTS = {
   // user's own cloud drive. The Settings toggle overrides this initial value
   // (persisted), and an explicit SESSION_ARCHIVE env var overrides both.
   sessionArchive: true,
+  // Upstream web search (the runtime's WEB_SEARCH): on by default, also for
+  // users upgrading from older versions (no persisted choice yet = on; an
+  // explicit Settings off is persisted and respected). Each chat request
+  // then triggers an extra upstream search, counted as one more search.
+  // The Settings toggle overrides this initial value; an explicit
+  // WEB_SEARCH env var overrides both.
+  webSearch: true,
   // Update behaviour. autoCheckUpdate: shortly after startup, check GitHub
   // for a newer version (throttled to once per 24h) and pop a bottom-right
   // notice when one exists. autoInstallUpdate: when a newer version is
@@ -111,6 +119,7 @@ export function apply(ctx, rawConfig = {}) {
   const modelsSelectionPath = path.join(dir, 'enabled-models.json');
   const contextWindowsPath = path.join(dir, 'context-windows.json');
   const sessionArchivePath = path.join(dir, 'session-archive.json');
+  const webSearchPath = path.join(dir, 'web-search.json');
   const updateSettingsPath = path.join(dir, 'update-settings.json');
   const updateStatePath = path.join(dir, 'update-state.json');
   const log = (...a) => { try { (ctx.logger || console).info?.('[mcloud-proxy]', ...a); } catch {} };
@@ -219,6 +228,42 @@ export function apply(ctx, rawConfig = {}) {
       return { ok: true, archive: archiveView(), message: '长对话历史归档已' + (sessionArchiveEnabled ? '开启' : '关闭') + '，代理已重启生效。' };
     } catch (e) {
       return { ok: false, archive: archiveView(), message: '已保存开关，但重启代理失败（' + e.message + '）；手动点「重启代理」后生效。' };
+    }
+  }
+
+  // Web search toggle (Settings). No persisted file (fresh install or
+  // upgrade from an older version) = default on; a persisted explicit
+  // choice wins over the config default; an explicit WEB_SEARCH env var
+  // wins over both (see proxyEnv).
+  let webSearchEnabled = config.webSearch !== false;
+  try {
+    const raw = JSON.parse(fs.readFileSync(webSearchPath, 'utf8'));
+    if (raw && typeof raw.enabled === 'boolean') webSearchEnabled = raw.enabled;
+  } catch {}
+  const saveWebSearch = () => {
+    try { fs.writeFileSync(webSearchPath, JSON.stringify({ enabled: webSearchEnabled }, null, 2), { mode: 0o600 }); } catch {}
+  };
+  let webSearchActiveKnown = null;
+  const webSearchViewNow = () => {
+    const v = webSearchView({ webSearch: webSearchEnabled });
+    return { ...v, active: webSearchActiveKnown };
+  };
+  async function setWebSearch(enabled) {
+    webSearchEnabled = !!enabled;
+    saveWebSearch();
+    const view = webSearchViewNow();
+    if (view.envOverride !== null) {
+      return { ok: true, webSearch: view, message: '已保存，但环境变量 WEB_SEARCH 已显式设置为' + (view.envOverride ? '开' : '关') + '，它优先于设置页开关，联网搜索当前按环境变量' + (view.envOverride ? '开启' : '关闭') + '。' };
+    }
+    const { running } = await proxyState();
+    if (!running) {
+      return { ok: true, webSearch: view, message: '联网搜索已' + (webSearchEnabled ? '开启' : '关闭') + '，代理下次启动时生效。' };
+    }
+    try {
+      await ensureRunning({ restart: true });
+      return { ok: true, webSearch: webSearchViewNow(), message: '联网搜索已' + (webSearchEnabled ? '开启' : '关闭') + '，代理已重启生效。' };
+    } catch (e) {
+      return { ok: false, webSearch: webSearchViewNow(), message: '已保存开关，但重启代理失败（' + e.message + '）；手动点「重启代理」后生效。' };
     }
   }
 
@@ -399,8 +444,9 @@ export function apply(ctx, rawConfig = {}) {
         if (!(await probeHealth(base))) break;
       }
     }
-    const launched = launchProxy(runtimeDir, { ...config, sessionArchive: sessionArchiveEnabled });
+    const launched = launchProxy(runtimeDir, { ...config, sessionArchive: sessionArchiveEnabled, webSearch: webSearchEnabled });
     archiveActiveKnown = launched.sessionArchive;
+    webSearchActiveKnown = launched.webSearch;
     state.startedByPlugin = true;
     state.startedAt = launched.pid;
     save();
@@ -853,6 +899,7 @@ export function apply(ctx, rawConfig = {}) {
       '捕获窗口: ' + (captureChild ? '打开中（请在弹出的独立浏览器窗口完成登录）' : '未打开'),
       '更新: 当前 ' + (localPluginVersion() || '未知') + '，启动自动检测' + (autoCheckUpdate ? '开' : '关') + '，自动更新' + (autoInstallUpdate ? '开' : '关') + (pluginManagerSvc() ? '' : '（当前 DSH 不支持自动安装）') + (updateState.pending ? '，有新版本 ' + updateState.pending.latest + ' 待更新' : ''),
       '长对话历史归档: ' + (() => { const v = archiveView(); return (v.enabled ? '开' : '关') + '（设置页）' + (v.envOverride !== null ? '，环境变量 SESSION_ARCHIVE 显式' + (v.envOverride ? '开，优先于开关' : '关，优先于开关') : '') + '，当前代理进程' + (v.active === null ? '是否生效未知（非本插件启动，重启代理后按开关生效）' : (v.active ? '已生效' : '未生效')); })(),
+      '联网搜索: ' + (() => { const v = webSearchViewNow(); return (v.enabled ? '开' : '关') + '（设置页，默认开）' + (v.envOverride !== null ? '，环境变量 WEB_SEARCH 显式' + (v.envOverride ? '开，优先于开关' : '关，优先于开关') : '') + '，当前代理进程' + (v.active === null ? '是否生效未知（非本插件启动，重启代理后按开关生效）' : (v.active ? '已生效' : '未生效')); })(),
     ];
     return lines.join('\n');
   }
@@ -885,12 +932,21 @@ export function apply(ctx, rawConfig = {}) {
         if (typeof disposer === 'function') cleanups.push(disposer);
       } catch (e) {
         try {
-          const { output, ...stripped } = tool;
+          // Hosts predating presentation: drop present* but keep output
+          // (current hosts require output; dropping it loses the tool).
+          const { presentCall, presentResult, ...stripped } = tool;
           const disposer = tools.register(stripped);
           registered += 1;
           if (typeof disposer === 'function') cleanups.push(disposer);
         } catch (e2) {
-          log('tool registration failed:', tool.name, (e2 && e2.message) || e2);
+          try {
+            const { output, presentCall, presentResult, ...bare } = tool;
+            const disposer = tools.register(bare);
+            registered += 1;
+            if (typeof disposer === 'function') cleanups.push(disposer);
+          } catch (e3) {
+            log('tool registration failed:', tool.name, (e3 && e3.message) || e3);
+          }
         }
       }
     }
@@ -906,6 +962,89 @@ export function apply(ctx, rawConfig = {}) {
     output: outSchema,
     async execute() {
       return { text: statusText() + (await llmSummaryLine()) };
+    },
+  });
+
+  // Shared search execution for the web_search tool and the ctx.web
+  // search provider. Returns the DSH-native shape { content, sources,
+  // truncated } so the UI renders the source card/chips and trajectory
+  // URL records exactly like the built-in web_search (dsh-tool-web).
+  async function runWebSearch(query) {
+    const v = webSearchViewNow();
+    const on = v.envOverride !== null ? v.envOverride : v.enabled;
+    if (!on) {
+      return {
+        content: '联网搜索已在设置页关闭，无法搜索。请如实告诉用户无法联网核实，或请用户在设置 → 中国移动云盘 → 联网搜索 里打开。',
+        sources: [], truncated: false,
+      };
+    }
+    const q = String(query || '').trim();
+    if (!q) return { content: 'query 不能为空。', sources: [], truncated: false };
+    try {
+      await ensureRunning();
+      const key = await apiKey();
+      const r = await httpJson(base + '/v1/web-search', {
+        method: 'POST', timeoutMs: 120000, body: { query: q },
+        headers: key ? { authorization: 'Bearer ' + key } : {},
+      });
+      if (r.ok && r.data && (r.data.result || r.data.content)) {
+        const content = String(r.data.content || r.data.result);
+        return { content, sources: mergeSources(r.data.sources, content), truncated: !!r.data.truncated };
+      }
+      return {
+        content: '联网搜索失败：' + ((r.data && (r.data.error && r.data.error.message || r.data.error)) || r.text || ('HTTP ' + r.status)),
+        sources: [], truncated: false,
+      };
+    } catch (e) {
+      return { content: '联网搜索失败：' + (e && e.message || e), sources: [], truncated: false };
+    }
+  }
+
+  register({
+    name: 'web_search',
+    description: '联网搜索实时信息（今日热点、新闻、天气、股价、赛事、最新版本等）。只有问题需要实时/最新信息时才调用；不需要实时信息的普通问题不要调用。返回带来源引用的搜索结果。',
+    // Argument shape matches the native web_search (queries: string[]):
+    // the client's web-card derivation validates args.queries and falls
+    // back to a generic OUT card for a { query } call, sources or not.
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        queries: {
+          type: 'array', items: { type: 'string' },
+          description: '1-3 个搜索查询；结果会合并。只需要实时信息时才调用。',
+        },
+        query: { type: 'string', description: '兼容旧调用的单个查询（与 queries 二选一）' },
+      },
+      required: ['queries'],
+    },
+    // Native presentation contract (same as dsh-tool-web): structured
+    // output + presentationMeta + presentCall/presentResult returning
+    // the { card: 'web', kind: 'search', sources } view, so chat shows
+    // the source chips and the trajectory keeps the URL records.
+    output: webSearchOutput,
+    presentCall: presentSearchCall,
+    presentResult: presentSearchResult,
+    async execute(args = {}) {
+      const queries = (Array.isArray(args.queries) ? args.queries : [args.query])
+        .map((q) => String(q || '').trim()).filter(Boolean).slice(0, 3);
+      if (!queries.length) return runWebSearch('');
+      if (queries.length === 1) return runWebSearch(queries[0]);
+      const results = [];
+      for (const q of queries) results.push(await runWebSearch(q));
+      const seen = new Set();
+      const sources = [];
+      for (const r of results) {
+        for (const s of r.sources) {
+          if (seen.has(s.url) || sources.length >= 10) continue;
+          seen.add(s.url);
+          sources.push(s);
+        }
+      }
+      return {
+        content: results.map((r, i) => `### ${queries[i]}\n\n${r.content}`).join('\n\n'),
+        sources,
+        truncated: results.some((r) => r.truncated),
+      };
     },
   });
 
@@ -1042,6 +1181,68 @@ export function apply(ctx, rawConfig = {}) {
     try { ctx.inject(['tools'], registerTools); } catch { /* host without tools service */ }
   }
 
+  // ---- ctx.web search provider ---------------------------------------------
+  // Register as a DSH web capability search provider so it appears in the
+  // Settings → Web search provider picker and the native web_search tool
+  // can run through the mcloud upstream when the user selects it.
+  // available() is gated to avoid dsh-web's WEB_PROVIDER_AMBIGUOUS: with
+  // no configured pin, selection prefers the DeepSeek providers and
+  // throws when several usable providers remain, so an always-available
+  // mcloud provider would break the native tool for users without a
+  // DeepSeek credential. It reports available only when the toggle is on
+  // AND (the user pinned it via DSH_WEB_SEARCH_PROVIDER=mcloud, or no
+  // other search provider is registered). The plugin's own web_search
+  // tool above is the out-of-the-box path and renders the same native
+  // source card.
+  let webProviderRegistered = false;
+  const registerWebProvider = (host) => {
+    if (webProviderRegistered) return;
+    const web = host && getService(host, 'web');
+    if (!web || typeof web.registerSearchProvider !== 'function') return;
+    try {
+      const disposer = web.registerSearchProvider({
+        id: 'mcloud',
+        title: '中国移动云盘搜索',
+        description: {
+          en: 'Search via the China Mobile Cloud (MCloud) upstream. Each search counts as one extra upstream search. Requires MCloud login in this plugin.',
+          zh: '通过中国移动云盘上游联网搜索，每次搜索按「再搜一次」计次。需要先在本插件登录中国移动云盘。',
+        },
+        available() {
+          const v = webSearchViewNow();
+          const on = v.envOverride !== null ? v.envOverride : v.enabled;
+          if (!on) return false;
+          if (String(process.env.DSH_WEB_SEARCH_PROVIDER || '') === 'mcloud') return true;
+          try {
+            const others = (web.listProviders().search || []).filter((p) => p.id !== 'mcloud');
+            return others.length === 0;
+          } catch { return false; }
+        },
+        async ready(llmProvider) {
+          // Only offer native search on our own model route; other routes
+          // keep their own provider behaviour.
+          return llmProvider === undefined || llmProvider === 'mclould';
+        },
+        async search(request = {}) {
+          const result = await runWebSearch(request.query);
+          const max = Number(request.maxResults) > 0 ? Number(request.maxResults) : result.sources.length;
+          return {
+            ...(result.content ? { content: result.content } : {}),
+            sources: result.sources.slice(0, max),
+            truncated: result.truncated || result.sources.length > max,
+          };
+        },
+      });
+      webProviderRegistered = true;
+      if (typeof disposer === 'function') cleanups.push(disposer);
+    } catch (e) {
+      log('web search provider registration failed:', (e && e.message) || e);
+    }
+  };
+  registerWebProvider(ctx);
+  if (!webProviderRegistered && typeof ctx.inject === 'function') {
+    try { ctx.inject(['web'], registerWebProvider); } catch { /* host without web seam */ }
+  }
+
   // ---- DSH Settings HTTP surface ------------------------------------------
   const settingsHandler = createSettingsApi({
     config, base, runtimeDir, state, dir,
@@ -1059,6 +1260,8 @@ export function apply(ctx, rawConfig = {}) {
     llmCatalogView,
     archiveView,
     setSessionArchive,
+    webSearchView: webSearchViewNow,
+    setWebSearch,
     pluginVersion: localPluginVersion(),
     checkForUpdate,
     updateView,

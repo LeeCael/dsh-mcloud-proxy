@@ -50,6 +50,7 @@ const summaryPayload = {
   llmCatalog: { registered: false, models: [] },
   modelSelection: [],
   archive: { enabled: true, envOverride: null, effectiveOnLaunch: true, active: true },
+  webSearch: { enabled: true, envOverride: null, effectiveOnLaunch: true, active: true },
   update: { autoCheck: true, autoInstall: false, canAutoInstall: true, lastAutoCheckAt: 0, pending: null, lastAutoInstall: null },
   credential: { apiKeyConfigured: true, apiKeyEnv: 'MCLOULD_API_KEY' },
 };
@@ -88,6 +89,7 @@ globalThis.fetch = async (url, opts = {}) => {
     if (b.action === 'syncModels') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '已将 12 个中国移动模型写入 DSH 模型选择器' }) };
     if (b.action === 'setModels') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '已保存模型选择并同步到 DSH 模型选择器' }) };
     if (b.action === 'setArchive') { summaryPayload.archive = { enabled: !!b.enabled, envOverride: null, effectiveOnLaunch: !!b.enabled, active: !!b.enabled }; return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '长对话历史归档已' + (b.enabled ? '开启' : '关闭') + '，代理已重启生效。', archive: summaryPayload.archive }) }; }
+    if (b.action === 'setWebSearch') { summaryPayload.webSearch = { enabled: !!b.enabled, envOverride: null, effectiveOnLaunch: !!b.enabled, active: !!b.enabled }; return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '联网搜索已' + (b.enabled ? '开启' : '关闭') + '，代理已重启生效。', webSearch: summaryPayload.webSearch }) }; }
     if (b.action === 'setUpdateSettings') {
       if (typeof b.autoCheck === 'boolean') summaryPayload.update.autoCheck = b.autoCheck;
       if (typeof b.autoInstall === 'boolean') summaryPayload.update.autoInstall = b.autoInstall;
@@ -407,6 +409,43 @@ buttons = findButtons(tree);
   tree = renderNode(Comp({}));
   for (const run of pendingEffects) run();
   await settle(40);
+  resetHooks();
+  tree = renderNode(Comp({}));
+  buttons = findButtons(tree);
+}
+
+// ---- 3e2. Web search toggle: renders on by default, toggling posts setWebSearch ----
+{
+  const findWsToggle = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (node.type === 'input' && node.props['data-web-search-toggle']) out.push(node);
+    for (const c of (node.props && node.props.children) || []) findWsToggle(c, out);
+    return out;
+  };
+  resetHooks();
+  tree = renderNode(Comp({}));
+  assert.ok(JSON.stringify(tree).includes('联网搜索'), 'web search card shown when signed in');
+  assert.ok(JSON.stringify(tree).includes('当前代理进程：联网搜索已生效'), 'web search active state shown');
+  assert.ok(JSON.stringify(tree).includes('再搜一次'), 'counting warning shown in hint');
+  let toggles = findWsToggle(tree);
+  assert.equal(toggles.length, 1, 'one web search toggle');
+  assert.equal(toggles[0].props.checked, true, 'web search toggle on by default');
+  calls.length = 0;
+  resetHooks();
+  await toggles[0].props.onChange({ target: { checked: false } });
+  await settle(50);
+  const wsCall = calls.find((c) => c.body && JSON.parse(c.body).action === 'setWebSearch');
+  assert.ok(wsCall, 'setWebSearch action posted');
+  assert.equal(JSON.parse(wsCall.body).enabled, false, 'toggle off payload');
+  resetHooks();
+  tree = renderNode(Comp({}));
+  toggles = findWsToggle(tree);
+  assert.equal(toggles[0].props.checked, false, 'toggle reflects saved off state after reload');
+  assert.ok(JSON.stringify(tree).includes('联网搜索已关闭'), 'web search feedback shown in its card');
+  // restore on for later sections
+  resetHooks();
+  await toggles[0].props.onChange({ target: { checked: true } });
+  await settle(50);
   resetHooks();
   tree = renderNode(Comp({}));
   buttons = findButtons(tree);

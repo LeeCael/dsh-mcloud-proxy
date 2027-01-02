@@ -281,7 +281,7 @@ const applyCfg = { runtimeDir: '/nonexistent-runtime', autoStart: false, autoCap
     },
   };
   apply(ctx, applyCfg);
-  assert.equal(registered.length, 8, registered.join(','));
+  assert.equal(registered.length, 9, registered.join(','));
 }
 // 14) tools arriving later via ctx.inject
 {
@@ -294,7 +294,7 @@ const applyCfg = { runtimeDir: '/nonexistent-runtime', autoStart: false, autoCap
   apply(ctx, applyCfg);
   assert.equal(registered.length, 0);
   injectCb({ tools: { register: (t) => { registered.push(t.name); return () => {}; } } });
-  assert.equal(registered.length, 8);
+  assert.equal(registered.length, 9);
 }
 // 15) webServer rejecting auth field -> retry without auth; alias collision tolerated
 {

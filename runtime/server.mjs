@@ -1084,6 +1084,13 @@ function buildOwnSystem() {
 // 单请求覆盖：请求头 x-mcloud-identity: off
 // 完全自定义：放 identity.txt，用 {name} / {id} 占位。
 const IDENTITY_MODE = (process.env.IDENTITY_MODE || 'always').toLowerCase();
+// 【dsh-mcloud-proxy 本地补丁】联网搜索开关 WEB_SEARCH：插件默认注入 =1
+// （设置页可关，老版本更新后无设置文件也默认开）；运行时单独跑时未设置
+// = 关，保持原作者 2026-12-05 移除后的行为。开启时 buildPayload 发送
+// enableForceNetworkSearch: true（上游额外发起一次搜索请求，按「再搜
+// 一次」计次），能力问句归一也随之改口径。与上游 mc-loud-proxy 同步
+// server.mjs 时需重打本补丁。
+const WEB_SEARCH = ['1', 'true', 'on', 'yes'].includes(String(process.env.WEB_SEARCH || '').trim().toLowerCase());
 /** 运行时身份模式：设置页可以热改 CFG.identityMode，这里的取值必须跟着走。 */
 function identityModeNow() { return String(CFG.identityMode || IDENTITY_MODE || 'always').toLowerCase(); }
 const IDENTITY_FILE = process.env.IDENTITY_FILE || path.join(__dirname, 'identity.txt');
@@ -1292,6 +1299,11 @@ function abilityTools(cls, tools) {
   return '';
 }
 function abilityAnswerLine(cls, toolName) {
+  // 【本地补丁】联网搜索开启时如实回答能联网（上游搜索带引用），
+  // 不再回「不提供联网/搜索」的标准句；关闭时保持原口径。
+  if (WEB_SEARCH && (cls === 'net' || cls === 'search')) {
+    return '能，需要实时信息时我会调用 web_search 工具联网搜索，回答会带上来源引用；不需要时不会搜。';
+  }
   if (cls === 'net') {
     return toolName
       ? `我这里本身不联网；这次请求声明了 ${toolName} 工具，能否获取实时网页内容取决于你用的客户端是否启用它。`
@@ -1959,8 +1971,13 @@ function buildDialogue(messages, tools, { showTools = true, budget, machineTask 
         `禁止为了"证明自己能做"而执行无意义的测试命令（如 echo 测试）。` +
         // 【2026-12-05】原有一段"需要实时信息就用 web_search"的说明 —— 该工具已移除，
         // 说明一并删掉；否则模型会去调用一个不存在的工具，产出空调用或编造结果。
-        `\n\n需要实时信息（天气、新闻、股价、赛事、最新版本号等）时，如实说明你无法联网核实，` +
-        `不要声称已经查过，也不要编造具体数字与来源。`
+        // 【本地补丁】联网搜索（WEB_SEARCH）开启时改口径：可以联网核实并引用来源；
+        // 关闭时保持原说明。
+        (WEB_SEARCH
+          ? `\n\n需要实时信息（天气、新闻、股价、赛事、最新版本号等）时，调用 web_search 工具联网核实（不需要实时信息时不要调用），` +
+            `回答时带上来源引用；没查到的不要编造具体数字与来源。`
+          : `\n\n需要实时信息（天气、新闻、股价、赛事、最新版本号等）时，如实说明你无法联网核实，` +
+            `不要声称已经查过，也不要编造具体数字与来源。`)
     );
   }
 
@@ -2174,6 +2191,10 @@ function buildPayload({ prompt, systemPrompt, model, sessionId, thinking, webSea
       // 【2026-12-05】云盘联网搜索已按用户要求移除：这里**永不发送** enableForceNetworkSearch，
       // 由上游按账号自身设置决定（用户若在 App 里开了搜索，那是账号行为，不是代理触发的）。
       // 移除理由：它是唯一会额外发起一次上游搜索请求的入口，且要按"再搜一次"计费/计次。
+      // 【dsh-mcloud-proxy 本地补丁】插件用户要求加回且默认开启（WEB_SEARCH，
+      // 设置页可关）：开启时才发送 enableForceNetworkSearch: true，关闭时
+      // 不发送该字段，保持上面的原行为。计次提醒已写进设置页与 README。
+      ...(webSearch ? { enableForceNetworkSearch: true } : {}),
       // 【注释更正】旧注说"GLM-5.3 实测会忽略此开关，仍输出 reasoningContent"，
       // 在当前的 DeepSeek-V4-Flash 上**已不成立**：false 时 reasoning 恒为 0，true 才输出。
       // 完全跟随调用方：DSH 的 reasoning_effort=high → true，模型才会输出 reasoning。
@@ -3722,7 +3743,7 @@ async function openUpstream({ build, model, thinking, webSearch, imageFileIds, d
  * prompt 可以是字符串，也可以是 (budget) => string 的构造函数——
  * 只有后者才能在撞上「超长」时用更小的预算重建提示词重试。
  */
-async function upstreamText(prompt, { model, thinking, webSearch, budget, tries } = {}) {
+async function upstreamText(prompt, { model, thinking, webSearch, budget, tries, collect } = {}) {
   const build = typeof prompt === 'function' ? prompt : () => prompt;
   const up = await openUpstream({
     build, model, thinking, webSearch, tries,
@@ -3739,6 +3760,13 @@ async function upstreamText(prompt, { model, thinking, webSearch, budget, tries 
   const eat = (line) => {
     const r = parseLine(line);
     if (r.skip) return;
+    // 【本地补丁·搜索来源】把 SSE 帧里带 URL 的结构化引用收集给调用方
+    // （/v1/web-search 用来组 sources[]，DSH 靠它渲染来源圆框）。
+    if (collect && Array.isArray(r.sources)) {
+      for (const s of r.sources) {
+        if (s && s.url && !collect.some((x) => x.url === s.url)) collect.push(s);
+      }
+    }
     if (r.text) out += delta(r.text);
   };
   // 预读里可能已有完整行，先消化掉（不吃掉就没机会了，后面的循环只看新数据）
@@ -3766,6 +3794,44 @@ async function upstreamText(prompt, { model, thinking, webSearch, budget, tries 
  * 正文增量在 data.flowResult.outContent（全量或增量，视实现而定）
  * 这里两种都兼容：若新 outContent 以旧内容开头，取增长部分；否则直接取增量。
  */
+// 【本地补丁·搜索来源】上游联网搜索的引用可能以结构化字段随 SSE 帧
+// 下发（标题/链接/摘要），也可能只在正文里以 [n] 编号出现。递归扫一遍
+// data 对象，把带 http(s) URL 的对象收成 {url,title,snippet,publishedAt}；
+// 正文 outContent 本身不扫（避免把正文里的链接误当结构化引用重复收，
+// 正文链接由端点侧解析）。扫不到就返回空数组，端点再从正文解析。
+function harvestSources(node, out = [], depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 6 || out.length >= 30) return out;
+  if (Array.isArray(node)) {
+    for (const item of node) harvestSources(item, out, depth + 1);
+    return out;
+  }
+  const url = [node.url, node.link, node.href, node.sourceUrl, node.pageUrl]
+    .find((v) => typeof v === 'string' && /^https?:\/\//i.test(v.trim()));
+  if (url) {
+    const pick = (...keys) => {
+      for (const k of keys) {
+        const v = node[k];
+        if (typeof v === 'string' && v.trim()) return v.trim().slice(0, 400);
+      }
+      return '';
+    };
+    const title = pick('title', 'name', 'sourceName', 'siteName', 'webName');
+    const snippet = pick('snippet', 'summary', 'description', 'desc', 'excerpt', 'content');
+    const publishedAt = pick('publishedAt', 'publishTime', 'date', 'time', 'pageAge');
+    out.push({
+      url: url.trim(),
+      ...(title ? { title } : {}),
+      ...(snippet && snippet !== title ? { snippet } : {}),
+      ...(publishedAt ? { publishedAt } : {}),
+    });
+  }
+  for (const [k, v] of Object.entries(node)) {
+    if (k === 'outContent' || k === 'reasoningContent') continue;
+    if (v && typeof v === 'object') harvestSources(v, out, depth + 1);
+  }
+  return out;
+}
+
 function extractSseData(payload) {
   let o;
   try {
@@ -3805,7 +3871,7 @@ function extractSseData(payload) {
   // 不能直接当错误上报，只在它的取值明显表示失败时才采用。
   const rawErr = typeof fr.errorMessage === 'string' ? fr.errorMessage.trim() : '';
   const isRealErr = !!rawErr && /失败|错误|异常|超时|拒绝|无效|error|fail|timeout|denied|invalid/i.test(rawErr);
-  return { text: out, reasoning, done, sessionId: d.sessionId, dialogueId: d.dialogueId, error: isRealErr ? rawErr : '', realModel, realModelName };
+  return { text: out, reasoning, done, sessionId: d.sessionId, dialogueId: d.dialogueId, error: isRealErr ? rawErr : '', realModel, realModelName, sources: harvestSources(d) };
 }
 
 /** 截断过长的工具结果，保留头尾，中间省略 */
@@ -5619,6 +5685,50 @@ const server = http.createServer(async (req, res) => {
     // 填 `http://127.0.0.1:8787/v1` 就 POST /v1，填到根就 POST /。原来只认
     // /v1/chat/completions，于是直接 404，客户端报「连接 host 失败 / 请检查 API 设置」。
     // 这里把 /v1 与 / 也当日志兼容别名（路径规范化已把 /v1/v1 合回 /v1）。
+    // 【本地补丁·按需搜索】web_search 工具的执行端点：只有模型主动调用
+    // 工具时插件才会请求这里，此时才发送 enableForceNetworkSearch 强制
+    // 上游搜索一次（按「再搜一次」计次）。普通对话永不带强制搜索字段。
+    if (p === '/v1/web-search' && req.method === 'POST') {
+      if (!WEB_SEARCH) return bad(res, 403, '联网搜索已在设置页关闭', 'web_search_disabled');
+      const b = await readBody(req);
+      const query = String(b.query || '').trim().slice(0, 500);
+      if (!query) return bad(res, 400, 'query 不能为空', 'invalid_request_error');
+      // dialogue 只放查询词本身：把「请联网搜索…」拼进正文会让上游
+      // 搜索引擎拿这句话当关键词，搜出一堆联网搜索功能说明（实测）。
+      // 指令走系统指令通道 sink.systemPrompt。
+      const harvested = [];
+      const text = await upstreamText(
+        (b, sink) => {
+          // 【本地补丁·搜索来源】DSH 的来源圆框/网址记录靠结构化
+          // sources[] 渲染，正文里的 [n] 编号不够。要求上游在文末附
+          // 来源清单（标题 + 真实链接，markdown 链接格式），端点再解析
+          // 成 sources[]；没有真实链接就不要编造 URL。
+          sink.systemPrompt = '联网搜索后回答用户问题，只写查到的事实，没查到就如实说没查到，不要编造。回答末尾必须附「来源」清单，逐条列出本次搜索实际用到的网页：每条写成 markdown 链接 [标题](真实链接)，链接必须是搜索结果里真实出现的网址，没有真实链接的来源只写媒体/网站名、不要编造 URL。';
+          return query;
+        },
+        { webSearch: true, thinking: false, collect: harvested });
+      if (!text) return bad(res, 502, '上游搜索无返回', 'upstream_error');
+      // sources[]：SSE 结构化引用优先，正文 markdown 链接/裸 URL 补齐，
+      // 按 URL 去重，上限 10（与 DSH 原生 web_search 的来源上限一致）。
+      const seen = new Set();
+      const sources = [];
+      const pushSource = (s) => {
+        const url = String((s && s.url) || '').trim().replace(/[),.;，。；、]+$/u, '');
+        if (!/^https?:\/\//i.test(url) || seen.has(url) || sources.length >= 10) return;
+        seen.add(url);
+        sources.push({
+          url,
+          ...(s.title ? { title: String(s.title).slice(0, 200) } : {}),
+          ...(s.snippet ? { snippet: String(s.snippet).slice(0, 400) } : {}),
+          ...(s.publishedAt ? { publishedAt: String(s.publishedAt).slice(0, 60) } : {}),
+        });
+      };
+      for (const s of harvested) pushSource(s);
+      for (const m of text.matchAll(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/gu)) pushSource({ title: m[1], url: m[2] });
+      for (const m of text.matchAll(/https?:\/\/[^\s<>"'）】]+/gu)) pushSource({ url: m[0] });
+      return json(res, 200, { ok: true, query, result: text, content: text, sources, truncated: false });
+    }
+
     if ((p === '/v1/chat/completions' || p === '/chat/completions' || p === '/v1' || p === '/') && req.method === 'POST') {
       if (!CFG.userId) await ensureUserId();
       const body = await readBody(req);
@@ -6079,6 +6189,12 @@ const server = http.createServer(async (req, res) => {
           + '不要复述思考过程，不要重复已读到的内容，不要解释你打算怎么做。'
         : '';
       // 云盘联网搜索已移除（2026-12-05）：无论客户端传什么，恒为关。
+      // 【本地补丁】改为跟随 WEB_SEARCH 环境开关（插件默认注入 =1，
+      // 设置页关闭后重启代理即不再发送 enableForceNetworkSearch）。
+      // 机器任务（生成会话标题等）不搜索，避免无谓计次。
+      // 【本地补丁·按需搜索】普通对话不再强制搜索：WEB_SEARCH 只决定
+      // web_search 工具是否可用，模型需要实时信息时才调用工具，
+      // 工具内部走 /v1/web-search 强制搜索一次。不需要就不搜、不计次。
       const webSearch = false;
       const id = newId();
       const created = Math.floor(Date.now() / 1000);

@@ -90,6 +90,15 @@ window.__ModuleLoader__.load({
         archiveInactive: '当前代理进程：归档未生效',
         archiveUnknown: '当前代理进程是否生效未知（代理不是本次由插件启动的）；点「重启代理」后按上面的开关生效。',
         archiveEnvOverride: '环境变量 SESSION_ARCHIVE 已显式设置，它优先于这个开关。',
+        webSearchTitle: '联网搜索',
+        webSearchLabel: '开启联网搜索（默认开）',
+        webSearchHint: '按需搜索：模型判断需要实时信息（今日热点、天气、新闻、股价、最新版本等）时才调用 web_search 工具联网搜索，回答带来源引用；普通问题不搜、不计次。只有实际调用搜索时上游才按「再搜一次」计次。切换后自动重启代理生效。',
+        webSearchActive: '当前代理进程：联网搜索已生效',
+        webSearchInactive: '当前代理进程：联网搜索未生效',
+        webSearchUnknown: '当前代理进程是否生效未知（代理不是本次由插件启动的）；点「重启代理」后按上面的开关生效。',
+        webSearchEnvOverride: '环境变量 WEB_SEARCH 已显式设置，它优先于这个开关。',
+        identityLabel: '身份覆盖（默认开）：模型按实际模型名自称，如 DeepSeek',
+        identityHint: '关掉后模型会恢复上游人格，自称「中国移动云盘 AI 助手 / 灵犀」。',
         effort: '档位',
         model: '模型',
         busy: '执行中…',
@@ -212,6 +221,15 @@ window.__ModuleLoader__.load({
         archiveInactive: 'Current proxy process: archive is inactive',
         archiveUnknown: 'Whether the current proxy process has it active is unknown (it was not started by the plugin this time); click "Restart proxy" to apply the toggle above.',
         archiveEnvOverride: 'The SESSION_ARCHIVE environment variable is set explicitly and takes precedence over this toggle.',
+        webSearchTitle: 'Web search',
+        webSearchLabel: 'Enable web search (on by default)',
+        webSearchHint: 'On-demand search: the model calls the web_search tool only when a question needs real-time information (today hot topics, weather, news, prices, latest versions), and answers include source citations. Ordinary questions do not search and are not counted; only an actual search call counts as one extra upstream search. Toggling restarts the proxy to apply.',
+        webSearchActive: 'Current proxy process: web search is active',
+        webSearchInactive: 'Current proxy process: web search is inactive',
+        webSearchUnknown: 'Whether the current proxy process has it active is unknown (it was not started by the plugin this time); click "Restart proxy" to apply the toggle above.',
+        webSearchEnvOverride: 'The WEB_SEARCH environment variable is set explicitly and takes precedence over this toggle.',
+        identityLabel: 'Identity override (on by default): model presents as its actual family, e.g. DeepSeek',
+        identityHint: 'Turning it off restores the upstream persona (China Mobile Cloud AI assistant / Lingxi).',
         effort: 'Effort',
         model: 'Model',
         busy: 'Working…',
@@ -443,9 +461,10 @@ window.__ModuleLoader__.load({
         (action === 'checkUpdate' || action === 'setUpdateSettings' || action === 'installUpdate') ? 'update' :
         action === 'reasoning' ? 'reasoning'
           : (action === 'setArchive' ? 'archive'
+          : (action === 'setWebSearch' ? 'webSearch'
           : (action === 'syncModels' || action === 'setModels' ? 'sync'
             : (action === 'logout' ? 'logout'
-              : (['capture', 'stopCapture', 'check'].includes(action) ? 'credential' : 'proxy'))))
+              : (['capture', 'stopCapture', 'check'].includes(action) ? 'credential' : 'proxy')))))
       );
 
       const run = async (action, extra = {}) => {
@@ -726,6 +745,26 @@ window.__ModuleLoader__.load({
                     : data.archive && data.archive.active === false ? t('archiveInactive')
                       : t('archiveUnknown')),
             renderFeedback('archive'),
+          ),
+          h('section', { className: 'mcp_card', 'data-card': 'web-search' },
+            h('h3', null, t('webSearchTitle')),
+            h('label', { style: { display: 'flex', gap: 8, alignItems: 'baseline', cursor: 'pointer', fontSize: 13 } },
+              h('input', {
+                type: 'checkbox', 'data-web-search-toggle': 'true',
+                checked: !(data.webSearch && data.webSearch.enabled === false),
+                disabled: !!busy,
+                onChange: (e) => run('setWebSearch', { enabled: !!e.target.checked }),
+              }),
+              h('span', null, t('webSearchLabel')),
+            ),
+            h('p', { className: 'mcp_hint' }, t('webSearchHint')),
+            data.webSearch && data.webSearch.envOverride !== null && data.webSearch.envOverride !== undefined
+              ? h('p', { className: 'mcp_hint' }, t('webSearchEnvOverride'))
+              : h('p', { className: 'mcp_hint' },
+                  data.webSearch && data.webSearch.active === true ? t('webSearchActive')
+                    : data.webSearch && data.webSearch.active === false ? t('webSearchInactive')
+                      : t('webSearchUnknown')),
+            renderFeedback('webSearch'),
           ),
           h('section', { className: 'mcp_card' },
             h('h3', null, t('reasoning')),
