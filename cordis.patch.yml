@@ -16,6 +16,21 @@
         dataDir: ''
         autoSyncModels: true
         providerDisplayName: '中国移动'
+        # 声明给 DSH 的上下文窗口（token）。0 = 自动（按模型分别填：Qwen 262144、
+        # DeepSeek/GLM/Seed 131072、九天 65536，设置页可逐个模型改）；
+        # 填正整数则强制所有模型用这个值，盖掉设置页的选择。改完重载插件并重新同步模型后生效。
+        contextWindow: 0
+        # 长对话历史归档（代理的 SESSION_ARCHIVE）：默认开。对话变长时较早历史
+        # 归档成附件存到用户自己的云盘，长任务靠附件顶部「关键事实」记重点。
+        # 设置页有开关（选择会保存并优先于这里）；环境变量 SESSION_ARCHIVE
+        # 显式设置时优先级最高。切换后自动重启代理生效。
+        sessionArchive: true
+        # 更新：启动后自动检测新版本（每天最多一次，有新版右下角弹窗），
+        # 设置页有开关且选择优先于这里。autoInstallUpdate 开启后发现新版
+        # 会通过 DSH 插件管理自动安装（需 DSH 0.2.2+，旧版只弹窗）；
+        # 默认关，装不装由用户在设置页决定。
+        autoCheckUpdate: true
+        autoInstallUpdate: false
         # isolated = 插件自建的隔离浏览器配置目录，登录即自动捕获凭据，不碰用户日常浏览器。
         browserMode: 'isolated'
         browserPath: ''

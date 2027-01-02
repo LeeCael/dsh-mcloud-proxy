@@ -4,11 +4,19 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  upsertProviderRow, removeProviderRow, syncApiKeyCredential, getService,
+  upsertProviderRow, removeProviderRow, syncApiKeyCredential, getService, toPiAiModels,
   PROVIDER_ROW_ID, LEGACY_ROW_ID,
 } from '../lib/provider-sync.js';
 
-const models = [{ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 128000, reasoningEfforts: { high: 'high' } }];
+// Models as sync builds them: per-model default windows (DeepSeek 131072,
+// Qwen 262144; user choice 65536 for DeepSeek here) must survive all three
+// host-generation write forms, each model keeping its own value.
+const models = toPiAiModels([
+  { id: 'deepseek-v4.1-flash', display_name: 'DeepSeek V4.1 Flash', max_input_length: 40000 },
+  { id: 'qwen3.8-max', display_name: 'Qwen3.8 Max', max_input_length: 800000 },
+], { contextWindows: { 'deepseek-v4.1-flash': 65536 } });
+assert.equal(models[0].contextWindow, 65536, 'user-chosen window');
+assert.equal(models[1].contextWindow, 262144, 'Qwen per-model default');
 const args = { models, baseUrl: 'http://127.0.0.1:8787' };
 
 // --- mock configEditor generations -------------------------------------------
@@ -48,6 +56,8 @@ const find = (editor, id) => editor._entries.find((e) => e.options.id === id);
   assert.equal(r.mode, 'provider-row');
   assert.equal(find(ed, PROVIDER_ROW_ID).options.config.provider, 'mclould');
   assert.equal(find(ed, PROVIDER_ROW_ID).options.config.baseURL, 'http://127.0.0.1:8787/v1');
+  assert.equal(find(ed, PROVIDER_ROW_ID).options.config.models[0].contextWindow, 65536, 'provider-row form carries user-chosen contextWindow');
+  assert.equal(find(ed, PROVIDER_ROW_ID).options.config.models[1].contextWindow, 262144, 'provider-row form carries Qwen default');
 }
 // 2) gen A existing dedicated row: edited in place, no duplicate
 {
@@ -56,7 +66,7 @@ const find = (editor, id) => editor._entries.find((e) => e.options.id === id);
   assert.equal(r.ok, true);
   assert.equal(r.created, false);
   assert.equal(ed._entries.length, 1);
-  assert.equal(find(ed, PROVIDER_ROW_ID).options.config.models.length, 1);
+  assert.equal(find(ed, PROVIDER_ROW_ID).options.config.models.length, 2);
 }
 // 3) gen B with existing llm-pi-ai row + other providers: merge, preserve others
 {
@@ -70,6 +80,8 @@ const find = (editor, id) => editor._entries.find((e) => e.options.id === id);
   assert.match(r.fallbackReason, /Cannot find module/);
   const cfg = find(ed, LEGACY_ROW_ID).options.config;
   assert.equal(cfg.providers.mclould.displayName, '中国移动');
+  assert.equal(cfg.providers.mclould.models[0].contextWindow, 65536, 'providers-dict form carries user-chosen contextWindow');
+  assert.equal(cfg.providers.mclould.models[1].contextWindow, 262144, 'providers-dict form carries Qwen default');
   assert.equal(cfg.providers.mclould.apiKeyEnv, 'MCLOULD_API_KEY');
   assert.equal(cfg.providers.mclould.provider, undefined, 'dict entry must not carry provider key');
   assert.equal(cfg.providers.deepseek.apiKeyEnv, 'DEEPSEEK_API_KEY', 'other providers preserved');
@@ -194,6 +206,8 @@ const find = (editor, id) => editor._entries.find((e) => e.options.id === id);
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.mode, 'settings-section');
   assert.equal(doc['llm-pi-ai'].providers.mclould.displayName, '中国移动');
+  assert.equal(doc['llm-pi-ai'].providers.mclould.models[0].contextWindow, 65536, 'settings-section form carries user-chosen contextWindow');
+  assert.equal(doc['llm-pi-ai'].providers.mclould.models[1].contextWindow, 262144, 'settings-section form carries Qwen default');
   assert.equal(doc['llm-pi-ai'].providers.mclould.provider, undefined);
   assert.ok(doc['llm-pi-ai'].providers.deepseek, 'other providers preserved in settings section');
   const r2 = await removeProviderRow(ctx);
@@ -346,14 +360,16 @@ const applyCfg = { runtimeDir: '/nonexistent-runtime', autoStart: false, autoCap
       slots: { inject: (name, cb) => cb(), register: (opts, comp) => { slots.push(opts); return () => {}; } },
       effect: (fn) => fn(),
     });
-    assert.equal(slots.length, 1);
+    assert.equal(slots.length, 2);
+    assert.equal(slots[0].name, 'settings.section');
+    assert.equal(slots[1].name, 'shell.overlay');
     assert.equal(slots[0].label(), 'L:nav');
   }
   // older host: no locale service, slots without inject -> direct register, zh label
   {
     const slots = [];
     mod.apply({ slots: { register: (opts) => { slots.push(opts); return () => {}; } } });
-    assert.equal(slots.length, 1);
+    assert.equal(slots.length, 2);
     assert.equal(slots[0].label(), '中国移动云盘');
   }
   // services via ctx.get only
@@ -361,7 +377,7 @@ const applyCfg = { runtimeDir: '/nonexistent-runtime', autoStart: false, autoCap
     const slots = [];
     const svcs = { slots: { register: (opts) => { slots.push(opts); return () => {}; } } };
     mod.apply({ get: (n) => svcs[n] });
-    assert.equal(slots.length, 1);
+    assert.equal(slots.length, 2);
   }
   // no services at all: no throw
   mod.apply({});

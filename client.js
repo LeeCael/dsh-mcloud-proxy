@@ -79,6 +79,17 @@ window.__ModuleLoader__.load({
         modelSelectInvert: '反选',
         modelSelectSave: '保存模型选择',
         modelSelectSaved: '已保存模型选择并同步到 DSH 模型选择器',
+        contextWindow: '上下文',
+        contextAuto: '自动',
+        contextHint: '每个模型右边的下拉是它的上下文大小：对话快到这个上限时，DSH 会自动压缩历史再继续。自动 = 按模型推荐值（Qwen 256k，DeepSeek/GLM 128k）。选小了压缩更勤、更省；选大了记得久，但上游实际能吃的量有限，太大可能被代理截断。改完点「保存模型选择」生效。',
+        contextForced: '插件配置里已强制指定上下文大小，下面的选择暂时不生效。',
+        archiveTitle: '长对话历史归档',
+        archiveLabel: '开启历史归档（默认开）',
+        archiveHint: '对话变长时，自动把较早的历史归档成附件存到你自己的云盘里（附件不占提示词额度），正文只留最近一段，模型靠附件顶部的「关键事实」记住重点，长任务不容易失忆。切换后会自动重启代理生效。归档失败时自动回退为原来的内联方式，不影响对话。',
+        archiveActive: '当前代理进程：归档已生效',
+        archiveInactive: '当前代理进程：归档未生效',
+        archiveUnknown: '当前代理进程是否生效未知（代理不是本次由插件启动的）；点「重启代理」后按上面的开关生效。',
+        archiveEnvOverride: '环境变量 SESSION_ARCHIVE 已显式设置，它优先于这个开关。',
         effort: '档位',
         model: '模型',
         busy: '执行中…',
@@ -110,7 +121,20 @@ window.__ModuleLoader__.load({
         currentVersion: '当前版本',
         checkUpdate: '检查更新',
         checkingUpdate: '正在检查…',
-        updateHint: '只在点击时联网读取 GitHub 仓库 main 分支的版本号，不会自动下载或执行代码。',
+        updateHint: '启动后会自动联网检查一次更新（每天最多一次），有新版时右下角弹窗提示；也可以随时点「检查更新」手动查。检查只读 GitHub 仓库 main 分支的版本号与最近更新。',
+        autoCheckLabel: '启动时自动检测更新（默认开）',
+        autoCheckHint: '开启后，DSH 启动几秒后在后台检查一次（每天最多一次），有新版右下角弹窗；没新版或检查失败不会打扰你。关掉后只在手动点「检查更新」时联网。',
+        autoInstallLabel: '自动更新（发现新版自动安装）',
+        autoInstallHint: '开启后，发现新版会直接通过 DSH 插件管理自动安装，装完弹窗告知结果；如界面没自动刷新，重启 DSH 生效。默认关。',
+        autoInstallUnsupported: '当前 DSH 版本不支持自动安装（需要 0.2.2 及以上），开启后发现新版也只会弹窗提示，可复制安装目标手动更新。',
+        installNow: '立即更新',
+        installingUpdate: '正在更新…',
+        updateAvailableTitle: '插件有新版本',
+        updateAvailableBody: 'dsh-mcloud-proxy 新版本已发布，更新后重启 DSH 生效。',
+        updateDismiss: '知道了',
+        updateViewSettings: '查看设置',
+        updateClose: '关闭',
+        recentChanges: '最近更新',
         copyInstallTarget: '复制更新安装目标',
         copyInstallTargetDone: '已复制更新安装目标：',
         copyInstallTargetFail: '复制失败，请手动复制：',
@@ -177,6 +201,17 @@ window.__ModuleLoader__.load({
         modelSelectInvert: 'Invert',
         modelSelectSave: 'Save model selection',
         modelSelectSaved: 'Model selection saved and synced to DSH',
+        contextWindow: 'Context',
+        contextAuto: 'Auto',
+        contextHint: 'The dropdown next to each model is its context size: as a conversation approaches it, DSH compacts the history and carries on. Auto = recommended per model (Qwen 256k, DeepSeek/GLM 128k). Smaller compacts sooner; larger remembers longer, but upstream capacity is limited and oversized history may be truncated by the proxy. Click "Save model selection" to apply.',
+        contextForced: 'A context size is forced in the plugin config, so the choices below are currently inactive.',
+        archiveTitle: 'Long-conversation history archive',
+        archiveLabel: 'Archive older history (on by default)',
+        archiveHint: 'As a conversation grows, older history is archived as an attachment in your own cloud drive (attachments do not count against the prompt budget) and only the recent part stays inline, so long tasks keep their memory via the key-facts summary at the top of the attachment. Toggling restarts the proxy to apply. If archiving fails it silently falls back to plain inline history.',
+        archiveActive: 'Current proxy process: archive is active',
+        archiveInactive: 'Current proxy process: archive is inactive',
+        archiveUnknown: 'Whether the current proxy process has it active is unknown (it was not started by the plugin this time); click "Restart proxy" to apply the toggle above.',
+        archiveEnvOverride: 'The SESSION_ARCHIVE environment variable is set explicitly and takes precedence over this toggle.',
         effort: 'Effort',
         model: 'Model',
         busy: 'Working…',
@@ -208,7 +243,20 @@ window.__ModuleLoader__.load({
         currentVersion: 'Current version',
         checkUpdate: 'Check for updates',
         checkingUpdate: 'Checking…',
-        updateHint: 'Only contacts GitHub when clicked, to read the version on the main branch. Nothing is downloaded or executed automatically.',
+        updateHint: 'Checks for updates automatically once after startup (at most once a day) and shows a bottom-right notice when a new version exists; you can also click "Check for updates" any time. Checking only reads the version and recent changes on the GitHub main branch.',
+        autoCheckLabel: 'Check for updates at startup (on by default)',
+        autoCheckHint: 'When on, DSH checks in the background a few seconds after startup (at most once a day) and shows a bottom-right notice if a new version exists; no notice when up to date or the check fails. When off, it only contacts GitHub when you click "Check for updates".',
+        autoInstallLabel: 'Auto-update (install new versions automatically)',
+        autoInstallHint: 'When on, a found update is installed automatically through the DSH plugin manager and the result is shown in a notice; restart DSH if the UI does not refresh itself. Off by default.',
+        autoInstallUnsupported: 'This DSH version cannot install updates automatically (needs 0.2.2+); when on, a new version only shows a notice and you can copy the install target to update manually.',
+        installNow: 'Update now',
+        installingUpdate: 'Updating…',
+        updateAvailableTitle: 'Plugin update available',
+        updateAvailableBody: 'A new dsh-mcloud-proxy version is out. Restart DSH after updating for it to take effect.',
+        updateDismiss: 'Got it',
+        updateViewSettings: 'Open settings',
+        updateClose: 'Close',
+        recentChanges: 'Recent changes',
         copyInstallTarget: 'Copy update install target',
         copyInstallTargetDone: 'Update install target copied: ',
         copyInstallTargetFail: 'Copy failed — copy manually: ',
@@ -269,6 +317,16 @@ window.__ModuleLoader__.load({
 .mcp_modal_actions{display:flex;justify-content:flex-end;gap:10px}
 .mcp_modal .mcp_btn{background:var(--dsw-alias-bg-layer-2,#232730);color:var(--dsw-alias-label-primary,#e5e7eb);border-color:var(--dsw-alias-border-l1,#ffffff14)}
 .mcp_modal .mcp_btn.mcp_danger_solid{background:var(--dsw-alias-state-error-primary,#f87171);border-color:var(--dsw-alias-state-error-primary,#f87171);color:var(--dsw-alias-label-primary-inverted,#fff)}
+.mcp_toast{color-scheme:light dark;position:fixed;right:20px;bottom:20px;z-index:9998;width:min(360px,calc(100vw - 40px));box-sizing:border-box;background:var(--dsw-alias-bg-layer-1,light-dark(#ffffff,#1a1d24));color:var(--dsw-alias-label-primary,light-dark(#1f2328,#e5e7eb));border:1px solid var(--dsw-alias-border-l1,light-dark(#d8dee4,#ffffff14));border-radius:12px;padding:16px 18px 14px;box-shadow:0 18px 50px rgba(0,0,0,.35);font:14px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+.mcp_toast_title{margin:0 28px 4px 0;font-size:15px;font-weight:650;color:var(--dsw-alias-label-primary,light-dark(#1f2328,#e5e7eb))}
+.mcp_toast_body{margin:0;font-size:13px;color:var(--dsw-alias-label-secondary,light-dark(#656d76,#9ca3af))}
+.mcp_toast_close{position:absolute;top:8px;right:8px;appearance:none;border:none;background:transparent;color:var(--dsw-alias-label-secondary,light-dark(#656d76,#9ca3af));font-size:16px;line-height:1;cursor:pointer;padding:6px}
+.mcp_toast_close:hover{color:var(--dsw-alias-label-primary,light-dark(#1f2328,#e5e7eb))}
+.mcp_toast ul{margin:8px 0 0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--dsw-alias-label-primary,light-dark(#1f2328,#e5e7eb))}
+.mcp_toast .mcp_actions{margin-top:12px}
+.mcp_toast .mcp_btn{background:var(--dsw-alias-bg-layer-2,light-dark(#f6f8fa,#232730));color:var(--dsw-alias-label-primary,light-dark(#1f2328,#e5e7eb));border-color:var(--dsw-alias-border-l1,light-dark(#d8dee4,#ffffff14))}
+.mcp_toast .mcp_btn.mcp_primary{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary,#3b82f6));border-color:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary,#3b82f6));color:var(--dsw-alias-label-primary-inverted,#fff)}
+.mcp_toast .mcp_msg{background:var(--dsw-alias-bg-layer-2,light-dark(#f6f8fa,#232730))}
 `;
 
     function fmtTime(v) {
@@ -300,6 +358,7 @@ window.__ModuleLoader__.load({
       const [loginNote, setLoginNote] = useState('');
       const [copyNote, setCopyNote] = useState('');
       const [selectedModels, setSelectedModels] = useState(null);
+      const [contextChoices, setContextChoices] = useState(null);
       const [updateBusy, setUpdateBusy] = useState(false);
       const [updateResult, setUpdateResult] = useState(null);
       const [updateCopyNote, setUpdateCopyNote] = useState('');
@@ -312,7 +371,12 @@ window.__ModuleLoader__.load({
           if (j.config) {
             setEffort(j.config.reasoningEffort || 'high');
             setModel(j.config.model || 'deepseek-v4.1-flash');
-            if (j.modelSelection && !modelsDirty) setSelectedModels(j.modelSelection.filter((m) => m.enabled).map((m) => m.id));
+            if (j.modelSelection && !modelsDirty) {
+              setSelectedModels(j.modelSelection.filter((m) => m.enabled).map((m) => m.id));
+              const cc = {};
+              for (const m of j.modelSelection) if (m.contextWindowChoice) cc[m.id] = m.contextWindowChoice;
+              setContextChoices(cc);
+            }
           }
           setData(j);
         } catch (e) { setError(t('loadFailed') + ': ' + e.message); }
@@ -376,11 +440,12 @@ window.__ModuleLoader__.load({
       };
 
       const groupOf = (action) => (
-        action === 'checkUpdate' ? 'update' :
+        (action === 'checkUpdate' || action === 'setUpdateSettings' || action === 'installUpdate') ? 'update' :
         action === 'reasoning' ? 'reasoning'
+          : (action === 'setArchive' ? 'archive'
           : (action === 'syncModels' || action === 'setModels' ? 'sync'
             : (action === 'logout' ? 'logout'
-              : (['capture', 'stopCapture', 'check'].includes(action) ? 'credential' : 'proxy')))
+              : (['capture', 'stopCapture', 'check'].includes(action) ? 'credential' : 'proxy'))))
       );
 
       const run = async (action, extra = {}) => {
@@ -589,18 +654,40 @@ window.__ModuleLoader__.load({
             ? h('section', { className: 'mcp_card', 'data-card': 'model-selection' },
                 h('h3', null, t('modelSelectTitle')),
                 h('p', { className: 'mcp_hint', style: { margin: '0 0 10px' } }, t('modelSelectHint')),
+                h('p', { className: 'mcp_hint', style: { margin: '0 0 10px' } },
+                  data.modelSelection.some((m) => m.contextWindowForced) ? t('contextForced') : t('contextHint')),
                 h('div', { className: 'mcp_grid', 'data-model-selection': 'true' },
                   data.modelSelection.map((m) => {
                     const checked = selectedModels === null ? m.enabled : selectedModels.includes(m.id);
-                    return h('label', { className: 'mcp_row', key: m.id, style: { cursor: 'pointer' } },
-                      h('input', { type: 'checkbox', checked, onChange: (e) => {
-                        const cur = selectedModels === null ? data.modelSelection.filter((x) => x.enabled).map((x) => x.id) : [...selectedModels];
-                        const next = e.target.checked ? [...new Set([...cur, m.id])] : cur.filter((x) => x !== m.id);
-                        setSelectedModels(next);
-                        setModelsDirty(true);
-                      } }),
-                      h('span', { className: 'mcp_key' }, m.id),
-                      h('span', { className: 'mcp_val' }, m.name),
+                    const fmtCtx = (v) => (v >= 1024 ? Math.round(v / 1024) + 'k' : String(v));
+                    const choice = contextChoices && contextChoices[m.id] ? contextChoices[m.id] : 0;
+                    return h('div', { className: 'mcp_row', key: m.id },
+                      h('label', { style: { display: 'flex', gap: 8, alignItems: 'baseline', cursor: 'pointer', minWidth: 0, flex: 1 } },
+                        h('input', { type: 'checkbox', checked, onChange: (e) => {
+                          const cur = selectedModels === null ? data.modelSelection.filter((x) => x.enabled).map((x) => x.id) : [...selectedModels];
+                          const next = e.target.checked ? [...new Set([...cur, m.id])] : cur.filter((x) => x !== m.id);
+                          setSelectedModels(next);
+                          setModelsDirty(true);
+                        } }),
+                        h('span', { className: 'mcp_key' }, m.id),
+                        h('span', { className: 'mcp_val' }, m.name),
+                      ),
+                      h('select', {
+                        className: 'mcp_select', 'data-context-window': m.id,
+                        'aria-label': t('contextWindow') + ' ' + m.id,
+                        value: String(choice),
+                        disabled: !!m.contextWindowForced,
+                        onChange: (e) => {
+                          const v = Number(e.target.value) || 0;
+                          const next = { ...(contextChoices || {}) };
+                          if (v) next[m.id] = v; else delete next[m.id];
+                          setContextChoices(next);
+                          setModelsDirty(true);
+                        },
+                      },
+                        h('option', { value: '0' }, t('contextAuto') + (m.defaultContextWindow ? ' (' + fmtCtx(m.defaultContextWindow) + ')' : '')),
+                        [65536, 131072, 262144, 524288].map((v) => h('option', { key: v, value: String(v) }, fmtCtx(v))),
+                      ),
                     );
                   }),
                 ),
@@ -613,13 +700,33 @@ window.__ModuleLoader__.load({
                     setModelsDirty(true);
                   } }, t('modelSelectInvert')),
                   h('button', { className: 'mcp_btn mcp_primary', type: 'button', disabled: !!busy || !selectedModels || !selectedModels.length, onClick: async () => {
-                    await run('setModels', { models: selectedModels });
+                    await run('setModels', { models: selectedModels, contextWindows: contextChoices || {} });
                     setModelsDirty(false);
                   } }, busy === 'setModels' ? t('busy') : t('modelSelectSave')),
                 ),
                 renderFeedback('sync'),
               )
             : null,
+          h('section', { className: 'mcp_card', 'data-card': 'session-archive' },
+            h('h3', null, t('archiveTitle')),
+            h('label', { style: { display: 'flex', gap: 8, alignItems: 'baseline', cursor: 'pointer', fontSize: 13 } },
+              h('input', {
+                type: 'checkbox', 'data-archive-toggle': 'true',
+                checked: !(data.archive && data.archive.enabled === false),
+                disabled: !!busy,
+                onChange: (e) => run('setArchive', { enabled: !!e.target.checked }),
+              }),
+              h('span', null, t('archiveLabel')),
+            ),
+            h('p', { className: 'mcp_hint' }, t('archiveHint')),
+            data.archive && data.archive.envOverride !== null && data.archive.envOverride !== undefined
+              ? h('p', { className: 'mcp_hint' }, t('archiveEnvOverride'))
+              : h('p', { className: 'mcp_hint' },
+                  data.archive && data.archive.active === true ? t('archiveActive')
+                    : data.archive && data.archive.active === false ? t('archiveInactive')
+                      : t('archiveUnknown')),
+            renderFeedback('archive'),
+          ),
           h('section', { className: 'mcp_card' },
             h('h3', null, t('reasoning')),
             h('div', { className: 'mcp_actions' },
@@ -643,16 +750,55 @@ window.__ModuleLoader__.load({
           h('div', { className: 'mcp_row' },
             h('span', { className: 'mcp_key' }, t('currentVersion')),
             h('span', { className: 'mcp_val', 'data-plugin-version': 'true' }, String(data.pluginVersion || (health && health.pkgVersion) || '-'))),
+          h('label', { style: { display: 'flex', gap: 8, alignItems: 'baseline', cursor: 'pointer', fontSize: 13, marginTop: 12 } },
+            h('input', {
+              type: 'checkbox', 'data-update-toggle': 'auto-check',
+              checked: !(data.update && data.update.autoCheck === false),
+              disabled: !!busy,
+              onChange: (e) => run('setUpdateSettings', { autoCheck: !!e.target.checked }),
+            }),
+            h('span', null, t('autoCheckLabel')),
+          ),
+          h('p', { className: 'mcp_hint' }, t('autoCheckHint')),
+          h('label', { style: { display: 'flex', gap: 8, alignItems: 'baseline', cursor: 'pointer', fontSize: 13, marginTop: 10 } },
+            h('input', {
+              type: 'checkbox', 'data-update-toggle': 'auto-install',
+              checked: !!(data.update && data.update.autoInstall),
+              disabled: !!busy,
+              onChange: (e) => run('setUpdateSettings', { autoInstall: !!e.target.checked }),
+            }),
+            h('span', null, t('autoInstallLabel')),
+          ),
+          h('p', { className: 'mcp_hint' }, t('autoInstallHint')),
+          data.update && data.update.canAutoInstall === false
+            ? h('p', { className: 'mcp_hint' }, t('autoInstallUnsupported'))
+            : null,
+          data.update && data.update.pending
+            ? h('div', { className: 'mcp_msg', 'data-pending-update': 'true' },
+                t('updateAvailableTitle') + '：' + data.update.pending.current + ' → ' + data.update.pending.latest)
+            : null,
           h('div', { className: 'mcp_actions', style: { marginTop: 10 } },
             h('button', { className: 'mcp_btn mcp_primary', type: 'button', 'data-action': 'check-update', disabled: updateBusy, onClick: runCheckUpdate },
               updateBusy ? t('checkingUpdate') : t('checkUpdate')),
             updateResult && updateResult.updateAvailable && updateResult.installTarget
               ? h('button', { className: 'mcp_btn', type: 'button', 'data-action': 'copy-install-target', onClick: copyInstallTarget }, t('copyInstallTarget'))
               : null,
+            ((updateResult && updateResult.updateAvailable) || (data.update && data.update.pending)) && !(data.update && data.update.canAutoInstall === false)
+              ? h('button', { className: 'mcp_btn mcp_primary', type: 'button', 'data-action': 'install-update', disabled: !!busy, onClick: () => run('installUpdate') },
+                  busy === 'installUpdate' ? t('installingUpdate') : t('installNow'))
+              : null,
             h('a', { className: 'mcp_btn', href: 'https://github.com/LeeCael/dsh-mcloud-proxy', target: '_blank', rel: 'noreferrer', style: { textDecoration: 'none' } }, t('repoLink')),
           ),
           updateResult ? h('div', { className: 'mcp_msg ' + (updateResult.ok ? (updateResult.updateAvailable ? '' : 'ok') : 'err'), 'data-feedback-group': 'update' }, updateResult.message || '') : null,
+          updateResult && Array.isArray(updateResult.changelog) && updateResult.changelog.length
+            ? h('div', { 'data-changelog': 'true', style: { marginTop: 10 } },
+              h('div', { className: 'mcp_key' }, t('recentChanges')),
+              h('ul', { style: { margin: '6px 0 0', paddingLeft: 18, fontSize: 13, lineHeight: 1.7 } },
+                updateResult.changelog.map((c, i) => h('li', { key: (c && c.sha) || i },
+                  (c && c.date ? c.date + ' · ' : '') + String((c && c.title) || '')))))
+            : null,
           updateCopyNote ? h('div', { className: 'mcp_msg', 'data-feedback-group': 'update-copy' }, updateCopyNote) : null,
+          renderFeedback('update'),
           h('p', { className: 'mcp_hint' }, t('updateHint')),
         ) : null,
         confirmLogout ? h('div', { className: 'mcp_modal', role: 'dialog', 'aria-modal': 'true', 'data-dialog': 'logout-confirm',
@@ -666,6 +812,129 @@ window.__ModuleLoader__.load({
             ),
           ),
         ) : null,
+      );
+    }
+
+    // Bottom-right update notice, mounted in the host's shell.overlay slot
+    // (present across generations; if registration fails the settings page
+    // still works and the pending update shows there). Polls the lightweight
+    // /update-status endpoint: the host auto-check runs ~8s after plugin
+    // load, so poll for the first minutes, then stop. Theme: host CSS
+    // variables (--dsw-alias-*) carry light/dark values; light-dark()
+    // fallbacks cover hosts without them.
+    function UpdateToast() {
+      const lang = typeof document !== 'undefined' && document.documentElement.lang ? document.documentElement.lang : 'zh';
+      const t = (key) => {
+        const dict = DICT[lang] || DICT.zh;
+        return dict[key] || DICT.zh[key] || key;
+      };
+      const [pending, setPending] = useState(null);
+      const [canAutoInstall, setCanAutoInstall] = useState(true);
+      const [note, setNote] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [copyNote, setCopyNote] = useState('');
+
+      useEffect(() => {
+        let stopped = false;
+        let tries = 0;
+        const poll = async () => {
+          if (stopped) return;
+          tries += 1;
+          try {
+            const j = await api('/update-status');
+            if (!stopped && j && j.update) {
+              setCanAutoInstall(j.update.canAutoInstall !== false);
+              if (j.update.pending) { setPending(j.update.pending); return; }
+            }
+          } catch { /* host route not up yet; keep polling briefly */ }
+          if (!stopped && tries < 24) timer = setTimeout(poll, 10000);
+        };
+        let timer = setTimeout(poll, 3000);
+        return () => { stopped = true; clearTimeout(timer); };
+      }, []);
+
+      if (!pending && !note) return null;
+
+      const dismiss = async () => {
+        const version = pending && pending.latest;
+        setPending(null);
+        setNote('');
+        try {
+          await api('/action', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action: 'dismissUpdate', version }),
+            timeout: 10000,
+          });
+        } catch { /* local close already applied; host remembers next time */ }
+      };
+      const installNow = async () => {
+        if (busy) return;
+        setBusy(true);
+        try {
+          const r = await api('/action', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action: 'installUpdate' }),
+            timeout: 600000,
+          });
+          setNote((r && r.message) || '');
+          if (r && r.ok) setPending(null);
+        } catch (e) {
+          setNote(t('failed') + ': ' + e.message);
+        } finally { setBusy(false); }
+      };
+      const copyTarget = async () => {
+        const target = String((pending && pending.installTarget) || '');
+        if (!target) return;
+        let ok = false;
+        try {
+          if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(target);
+            ok = true;
+          }
+        } catch (e) { ok = false; }
+        if (!ok) {
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = target;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.left = '-9999px';
+            document.body.appendChild(ta);
+            ta.select();
+            ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+          } catch (e) { ok = false; }
+        }
+        setCopyNote(ok ? (t('copyInstallTargetDone') + target) : (t('copyInstallTargetFail') + target));
+      };
+
+      return h('div', { className: 'mcp_toast', role: 'status', 'data-update-toast': 'true' },
+        h('style', null, css),
+        h('button', { className: 'mcp_toast_close', type: 'button', 'aria-label': t('updateClose'), 'data-toast-action': 'close', onClick: dismiss }, '×'),
+        h('h3', { className: 'mcp_toast_title' },
+          t('updateAvailableTitle') + (pending ? ' ' + pending.latest : '')),
+        pending ? h('p', { className: 'mcp_toast_body' },
+          (pending.current ? pending.current + ' → ' + pending.latest + '。' : '') + t('updateAvailableBody')) : null,
+        pending && Array.isArray(pending.changelog) && pending.changelog.length
+          ? h('div', { 'data-changelog': 'true' },
+            h('div', { className: 'mcp_key', style: { marginTop: 8 } }, t('recentChanges')),
+            h('ul', null, pending.changelog.map((c, i) => h('li', { key: (c && c.sha) || i },
+              (c && c.date ? c.date + ' · ' : '') + String((c && c.title) || '')))))
+          : null,
+        note ? h('div', { className: 'mcp_msg', 'data-feedback-group': 'update-toast' }, note) : null,
+        copyNote ? h('div', { className: 'mcp_msg', 'data-feedback-group': 'update-toast-copy' }, copyNote) : null,
+        h('div', { className: 'mcp_actions' },
+          pending && canAutoInstall
+            ? h('button', { className: 'mcp_btn mcp_primary', type: 'button', 'data-toast-action': 'install', disabled: busy, onClick: installNow },
+                busy ? t('installingUpdate') : t('installNow'))
+            : null,
+          pending && pending.installTarget
+            ? h('button', { className: 'mcp_btn', type: 'button', 'data-toast-action': 'copy', onClick: copyTarget }, t('copyInstallTarget'))
+            : null,
+          h('button', { className: 'mcp_btn', type: 'button', 'data-toast-action': 'dismiss', onClick: dismiss }, t('updateDismiss')),
+        ),
       );
     }
 
@@ -703,6 +972,21 @@ window.__ModuleLoader__.load({
         else registerSection();
       } catch {
         try { registerSection(); } catch {}
+      }
+      // Bottom-right update notice in the global overlay slot. Best-effort:
+      // hosts without shell.overlay (or that reject the registration) simply
+      // get no popup; the settings page still shows the pending update.
+      const registerToast = () => slots.register({
+        name: 'shell.overlay',
+        id: 'mcloud-proxy-update',
+        order: 40,
+        locale: NS,
+      }, () => h(UpdateToast));
+      try {
+        if (typeof slots.inject === 'function') slots.inject('shell.overlay', registerToast);
+        else registerToast();
+      } catch {
+        try { registerToast(); } catch {}
       }
     }
     exports.apply = apply;

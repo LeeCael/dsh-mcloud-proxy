@@ -4,13 +4,14 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { defaultDataDir, httpJson, maskAccount, proxyHealth as probeHealth, launchProxy, readRuntimeConfig, sleep } from './lib/proxy.js';
+import { defaultDataDir, httpJson, maskAccount, proxyHealth as probeHealth, launchProxy, readRuntimeConfig, sleep, sessionArchiveView } from './lib/proxy.js';
 import { probeReasoning } from './lib/probe.js';
 import { closeBrowser, closeTarget, resolveBrowser, wipeBrowserProfile } from './lib/browser.js';
 import { createSettingsApi } from './lib/api.js';
-import { checkForUpdate, localPluginVersion } from './lib/update.js';
+import { checkForUpdate, localPluginVersion, shouldAutoCheck, shouldNotifyUpdate, pendingUpdateFrom } from './lib/update.js';
 import {
   PROVIDER_ROW_ID, getService, toPiAiModels, syncApiKeyCredential, upsertProviderRow, removeProviderRow, fetchProxyModels,
+  CONTEXT_WINDOW_CHOICES, defaultContextWindow,
 } from './lib/provider-sync.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -46,6 +47,26 @@ const DEFAULTS = {
   apiKeyEnv: 'MCLOULD_API_KEY',
   model: 'deepseek-v4.1-flash',
   reasoningEffort: 'high',
+  // Context window (tokens) declared to DSH. 0 = auto: per-model defaults
+  // (Qwen 262144, DeepSeek/GLM/Seed 131072, Jiutian 65536), each adjustable
+  // per model in Settings. A positive integer here forces that value for
+  // EVERY model and overrides the per-model choices.
+  contextWindow: 0,
+  // Long-conversation history archiving in the bundled proxy (SESSION_ARCHIVE):
+  // on by default so long tasks keep their memory via an attachment in the
+  // user's own cloud drive. The Settings toggle overrides this initial value
+  // (persisted), and an explicit SESSION_ARCHIVE env var overrides both.
+  sessionArchive: true,
+  // Update behaviour. autoCheckUpdate: shortly after startup, check GitHub
+  // for a newer version (throttled to once per 24h) and pop a bottom-right
+  // notice when one exists. autoInstallUpdate: when a newer version is
+  // found, install it automatically via the host pluginManager (needs a
+  // host with updateBundle, 0.2.2+; older hosts just show the notice).
+  // Both have Settings toggles; the persisted toggle wins over these
+  // initial values. Auto-install defaults OFF: replacing the running
+  // plugin is the user's call to enable.
+  autoCheckUpdate: true,
+  autoInstallUpdate: false,
 };
 
 const nowIso = () => new Date().toISOString();
@@ -88,6 +109,10 @@ export function apply(ctx, rawConfig = {}) {
   const statePath = path.join(dir, 'state.json');
   const markerPath = path.join(dir, 'capture.pid.json');
   const modelsSelectionPath = path.join(dir, 'enabled-models.json');
+  const contextWindowsPath = path.join(dir, 'context-windows.json');
+  const sessionArchivePath = path.join(dir, 'session-archive.json');
+  const updateSettingsPath = path.join(dir, 'update-settings.json');
+  const updateStatePath = path.join(dir, 'update-state.json');
   const log = (...a) => { try { (ctx.logger || console).info?.('[mcloud-proxy]', ...a); } catch {} };
   // Optional services, captured as they appear. Older Cordis generations only
   // hand a service to fibers that declared it, so ctx.get() on the root ctx can
@@ -98,7 +123,7 @@ export function apply(ctx, rawConfig = {}) {
     get: (name) => capturedServices[name] || getService(ctx, name),
   };
   if (typeof ctx.inject === 'function') {
-    for (const name of ['credentials', 'configEditor', 'settings', 'llm']) {
+    for (const name of ['credentials', 'configEditor', 'settings', 'llm', 'pluginManager']) {
       try {
         ctx.inject([name], (host) => {
           const svc = getService(host, name);
@@ -138,6 +163,200 @@ export function apply(ctx, rawConfig = {}) {
       else fs.unlinkSync(modelsSelectionPath);
     } catch {}
   };
+
+  // Per-model context-window choices from Settings: { modelId: tokens }.
+  // Only explicit choices are stored; absent = the per-model default.
+  let contextWindowChoices = {};
+  try {
+    const raw = JSON.parse(fs.readFileSync(contextWindowsPath, 'utf8'));
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [id, v] of Object.entries(raw)) {
+        if (CONTEXT_WINDOW_CHOICES.includes(Number(v))) contextWindowChoices[String(id)] = Number(v);
+      }
+    }
+  } catch {}
+  const saveContextWindowChoices = () => {
+    try {
+      if (Object.keys(contextWindowChoices).length) fs.writeFileSync(contextWindowsPath, JSON.stringify(contextWindowChoices, null, 2), { mode: 0o600 });
+      else fs.unlinkSync(contextWindowsPath);
+    } catch {}
+  };
+
+  // Long-conversation history archive toggle (Settings). Persisted choice wins
+  // over the config default; an explicit SESSION_ARCHIVE env var wins over both
+  // (see proxyEnv). Default on.
+  let sessionArchiveEnabled = config.sessionArchive !== false;
+  try {
+    const raw = JSON.parse(fs.readFileSync(sessionArchivePath, 'utf8'));
+    if (raw && typeof raw.enabled === 'boolean') sessionArchiveEnabled = raw.enabled;
+  } catch {}
+  const saveSessionArchive = () => {
+    try { fs.writeFileSync(sessionArchivePath, JSON.stringify({ enabled: sessionArchiveEnabled }, null, 2), { mode: 0o600 }); } catch {}
+  };
+  // Archive state of the proxy process THIS plugin instance launched:
+  // true/false when known, null when the running proxy was started elsewhere
+  // (its environment cannot be read back; /health does not report it).
+  let archiveActiveKnown = null;
+  const archiveView = () => {
+    const v = sessionArchiveView({ sessionArchive: sessionArchiveEnabled });
+    return { ...v, active: archiveActiveKnown };
+  };
+  async function setSessionArchive(enabled) {
+    sessionArchiveEnabled = !!enabled;
+    saveSessionArchive();
+    const view = archiveView();
+    if (view.envOverride !== null) {
+      return { ok: true, archive: view, message: '已保存，但环境变量 SESSION_ARCHIVE 已显式设置为' + (view.envOverride ? '开' : '关') + '，它优先于设置页开关，归档当前按环境变量' + (view.envOverride ? '开启' : '关闭') + '。' };
+    }
+    const { running } = await proxyState();
+    if (!running) {
+      return { ok: true, archive: view, message: '长对话历史归档已' + (sessionArchiveEnabled ? '开启' : '关闭') + '，代理下次启动时生效。' };
+    }
+    // The toggle only reaches the proxy through its launch environment, so
+    // apply it now by restarting the proxy (same as the 重启代理 button).
+    try {
+      await ensureRunning({ restart: true });
+      return { ok: true, archive: archiveView(), message: '长对话历史归档已' + (sessionArchiveEnabled ? '开启' : '关闭') + '，代理已重启生效。' };
+    } catch (e) {
+      return { ok: false, archive: archiveView(), message: '已保存开关，但重启代理失败（' + e.message + '）；手动点「重启代理」后生效。' };
+    }
+  }
+
+  // ---- update check / auto-update ---------------------------------------
+  // Settings toggles (persisted choice wins over config initial values):
+  // autoCheck = startup auto-detection + bottom-right notice (default on);
+  // autoInstall = install a found update automatically (default off).
+  let autoCheckUpdate = config.autoCheckUpdate !== false;
+  let autoInstallUpdate = config.autoInstallUpdate === true;
+  try {
+    const raw = JSON.parse(fs.readFileSync(updateSettingsPath, 'utf8'));
+    if (raw && typeof raw.autoCheck === 'boolean') autoCheckUpdate = raw.autoCheck;
+    if (raw && typeof raw.autoInstall === 'boolean') autoInstallUpdate = raw.autoInstall;
+  } catch {}
+  const saveUpdateSettings = () => {
+    try { fs.writeFileSync(updateSettingsPath, JSON.stringify({ autoCheck: autoCheckUpdate, autoInstall: autoInstallUpdate }, null, 2), { mode: 0o600 }); } catch {}
+  };
+  // Auto-check bookkeeping: last run time (24h throttle), the version the
+  // user already dismissed the notice for, and the pending update the
+  // bottom-right popup should show (survives restarts until dismissed,
+  // installed, or superseded by a check that finds nothing newer).
+  let updateState = { lastAutoCheckAt: 0, notifiedVersion: '', pending: null, lastAutoInstall: null };
+  try {
+    const raw = JSON.parse(fs.readFileSync(updateStatePath, 'utf8'));
+    if (raw && typeof raw === 'object') {
+      updateState.lastAutoCheckAt = Number(raw.lastAutoCheckAt) || 0;
+      updateState.notifiedVersion = String(raw.notifiedVersion || '');
+      updateState.pending = raw.pending && raw.pending.latest ? raw.pending : null;
+      updateState.lastAutoInstall = raw.lastAutoInstall || null;
+    }
+  } catch {}
+  const saveUpdateState = () => {
+    try { fs.writeFileSync(updateStatePath, JSON.stringify(updateState, null, 2), { mode: 0o600 }); } catch {}
+  };
+  const pluginManagerSvc = () => {
+    const pm = getService(serviceCtx, 'pluginManager');
+    return pm && typeof pm.updateBundle === 'function' ? pm : null;
+  };
+  const updateView = () => ({
+    autoCheck: autoCheckUpdate,
+    autoInstall: autoInstallUpdate,
+    canAutoInstall: !!pluginManagerSvc(),
+    lastAutoCheckAt: updateState.lastAutoCheckAt || 0,
+    // The popup shows only a pending update the user has not dismissed.
+    pending: updateState.pending && shouldNotifyUpdate({ ok: true, updateAvailable: true, latest: updateState.pending.latest }, updateState.notifiedVersion)
+      ? updateState.pending : null,
+    lastAutoInstall: updateState.lastAutoInstall,
+  });
+  function setUpdateSettings({ autoCheck, autoInstall } = {}) {
+    if (typeof autoCheck === 'boolean') autoCheckUpdate = autoCheck;
+    if (typeof autoInstall === 'boolean') autoInstallUpdate = autoInstall;
+    saveUpdateSettings();
+    return {
+      ok: true,
+      update: updateView(),
+      message: '自动检测更新已' + (autoCheckUpdate ? '开启（启动后自动检查，有新版右下角弹窗）' : '关闭（只在手动点「检查更新」时联网）')
+        + '；自动更新已' + (autoInstallUpdate
+          ? (pluginManagerSvc() ? '开启（发现新版会自动安装）' : '开启，但当前 DSH 版本不支持自动安装，发现新版只会弹窗提示')
+          : '关闭（发现新版只弹窗，不自动安装）') + '。',
+    };
+  }
+  function dismissUpdateNotice(version) {
+    const v = String(version || (updateState.pending && updateState.pending.latest) || '');
+    if (v) updateState.notifiedVersion = v;
+    saveUpdateState();
+    return { ok: true, update: updateView(), message: '已关闭更新提示' + (v ? '（' + v + ' 不再弹窗）' : '') + '。' };
+  }
+  /**
+   * Install the pending (or freshly checked) update through the host
+   * pluginManager. Git installs update only to a spec pinned to a full
+   * commit of the same repository, which is exactly our installTarget.
+   * Hosts without updateBundle (pre-0.2.2) cannot do this: report honestly
+   * and leave the copyable target as the manual path.
+   */
+  async function installUpdateNow() {
+    const pm = pluginManagerSvc();
+    let pending = updateState.pending;
+    if (!pending) {
+      const r = await checkForUpdate();
+      pending = pendingUpdateFrom(r);
+      if (pending) { updateState.pending = pending; saveUpdateState(); }
+      else return { ok: false, update: updateView(), message: r && r.ok ? '当前已是最新版本，无需更新。' : ('检查更新失败：' + ((r && r.error) || '未知原因')) };
+    }
+    if (!pm) {
+      return { ok: false, update: updateView(), message: '当前 DSH 版本不支持自动安装（需要 0.2.2 及以上）。可复制更新安装目标手动更新：' + pending.installTarget };
+    }
+    if (!pending.commit) {
+      return { ok: false, update: updateView(), message: '没拿到新版本的提交哈希，无法钉版自动安装。可手动更新：' + pending.installTarget };
+    }
+    try {
+      const res = await pm.updateBundle('dsh-mcloud-proxy', pending.latest, { spec: pending.installTarget });
+      const failed = res && res.result && (res.result.application === 'failed' || res.result.application === 'cancelled');
+      const record = { version: pending.latest, at: Date.now(), ok: !failed, step: (res && res.step) || '', error: failed && res.result.error ? String(res.result.error.diagnostic || res.result.error.code || '') : '' };
+      updateState.lastAutoInstall = record;
+      if (!failed) {
+        // Installed: no more popup for this version. The running code is
+        // replaced on reload/restart by the host; say so plainly.
+        updateState.notifiedVersion = pending.latest;
+        updateState.pending = null;
+      }
+      saveUpdateState();
+      return {
+        ok: !failed,
+        update: updateView(),
+        message: failed
+          ? '自动更新到 ' + pending.latest + ' 失败' + (record.error ? '：' + record.error : '') + '。可复制更新安装目标手动更新。'
+          : '已自动更新到 ' + pending.latest + '。如界面没有自动刷新，重启 DSH 后生效。',
+      };
+    } catch (e) {
+      updateState.lastAutoInstall = { version: pending.latest, at: Date.now(), ok: false, step: '', error: String((e && e.message) || e) };
+      saveUpdateState();
+      return { ok: false, update: updateView(), message: '自动更新失败：' + ((e && e.message) || e) + '。可复制更新安装目标手动更新。' };
+    }
+  }
+  /**
+   * One startup auto-check: throttled, silent unless a new version exists.
+   * Never throws; a failed check just waits for the next startup (the
+   * throttle timestamp is only stamped on a completed check, so a network
+   * outage at boot retries next launch instead of waiting 24h).
+   */
+  async function autoCheckUpdateOnce() {
+    if (disposed) return;
+    if (!shouldAutoCheck({ enabled: autoCheckUpdate, lastAutoCheckAt: updateState.lastAutoCheckAt })) return;
+    let r;
+    try { r = await checkForUpdate(); } catch { return; }
+    if (!r || !r.ok) return;
+    updateState.lastAutoCheckAt = Date.now();
+    const pending = pendingUpdateFrom(r, updateState.lastAutoCheckAt);
+    updateState.pending = pending; // null when up to date: clears stale popup
+    saveUpdateState();
+    if (pending) {
+      log('update available:', pending.current, '->', pending.latest);
+      if (autoInstallUpdate) {
+        const res = await installUpdateNow();
+        log('auto-install:', res.message);
+      }
+    }
+  }
 
   let disposed = false;
   let captureChild = null;
@@ -180,7 +399,8 @@ export function apply(ctx, rawConfig = {}) {
         if (!(await probeHealth(base))) break;
       }
     }
-    const launched = launchProxy(runtimeDir, config);
+    const launched = launchProxy(runtimeDir, { ...config, sessionArchive: sessionArchiveEnabled });
+    archiveActiveKnown = launched.sessionArchive;
     state.startedByPlugin = true;
     state.startedAt = launched.pid;
     save();
@@ -396,14 +616,14 @@ export function apply(ctx, rawConfig = {}) {
     } catch (e) {
       return { ok: false, message: '从本地代理拉取模型失败：' + e.message };
     }
-    const models = toPiAiModels(list, { includeUnavailable });
+    const models = toPiAiModels(list, { includeUnavailable, contextWindow: config.contextWindow, contextWindows: contextWindowChoices });
     if (!models.length) {
       // Retry once after /setup/test in case upstream models weren't refreshed yet.
       try {
         await httpJson(base + '/setup/test', { timeoutMs: 20000 });
         list = await fetchProxyModels(base, key);
       } catch {}
-      const retryModels = toPiAiModels(list, { includeUnavailable });
+      const retryModels = toPiAiModels(list, { includeUnavailable, contextWindow: config.contextWindow, contextWindows: contextWindowChoices });
       if (!retryModels.length) return { ok: false, message: '本地代理返回的模型列表为空，请确认已登录且凭据有效' };
       list = retryModels;
     }
@@ -436,17 +656,29 @@ export function apply(ctx, rawConfig = {}) {
     let list = [];
     try { list = await fetchProxyModels(base, key); } catch {}
     const available = toPiAiModels(list, { includeUnavailable: false });
+    const nominalById = new Map((Array.isArray(list) ? list : []).map((m) => [String(m && m.id || ''), Number(m && m.max_input_length) || 0]));
     const byId = new Map(available.map((m) => [String(m.id), m]));
     const enabledSet = selectedModelIds ? new Set(selectedModelIds) : new Set(available.map((m) => String(m.id)));
     const ids = new Set([...available.map((m) => String(m.id)), ...enabledSet]);
-    return [...ids].map((id) => ({
-      id,
-      name: byId.get(id) && byId.get(id).name ? byId.get(id).name : id,
-      enabled: enabledSet.has(id),
-    }));
+    const forced = Number.isInteger(Number(config.contextWindow)) && Number(config.contextWindow) > 0
+      ? Number(config.contextWindow)
+      : 0;
+    return [...ids].map((id) => {
+      const def = defaultContextWindow(id, nominalById.get(id) || 0);
+      const choice = contextWindowChoices[id] || 0; // 0 = auto (per-model default)
+      return {
+        id,
+        name: byId.get(id) && byId.get(id).name ? byId.get(id).name : id,
+        enabled: enabledSet.has(id),
+        contextWindow: forced || choice || def,
+        defaultContextWindow: def,
+        contextWindowChoice: choice,
+        contextWindowForced: forced,
+      };
+    });
   }
 
-  async function setEnabledModels(ids) {
+  async function setEnabledModels(ids, contextWindows) {
     const key = String(readRuntimeConfig(runtimeDir).apiKey || '').trim() || (await apiKey());
     let list = [];
     try { list = await fetchProxyModels(base, key); } catch {}
@@ -456,6 +688,17 @@ export function apply(ctx, rawConfig = {}) {
     if (!cleaned.length) return { ok: false, message: '至少保留一个可用模型' };
     selectedModelIds = [...new Set(cleaned)];
     saveModelsSelection();
+    // Optional per-model context-window choices riding along with the save:
+    // { modelId: tokens }, 0/absent = auto. Only known models and offered
+    // tiers are accepted; anything else is ignored, never written through.
+    if (contextWindows && typeof contextWindows === 'object' && !Array.isArray(contextWindows)) {
+      const next = {};
+      for (const [id, v] of Object.entries(contextWindows)) {
+        if (valid.has(String(id)) && CONTEXT_WINDOW_CHOICES.includes(Number(v))) next[String(id)] = Number(v);
+      }
+      contextWindowChoices = next;
+      saveContextWindowChoices();
+    }
     return await syncModelsToDsh();
   }
 
@@ -608,6 +851,8 @@ export function apply(ctx, rawConfig = {}) {
       '最近错误: ' + (state.lastError || '无'),
       '凭据状态: ' + (c ? (c.ok === null ? c.message : (c.ok ? '有效 ' + c.accountMasked + '，到期 ' + (c.expiresAt || '未知') + '（' + c.source + '）' : '需要重新登录：' + c.message)) : '尚无捕获记录'),
       '捕获窗口: ' + (captureChild ? '打开中（请在弹出的独立浏览器窗口完成登录）' : '未打开'),
+      '更新: 当前 ' + (localPluginVersion() || '未知') + '，启动自动检测' + (autoCheckUpdate ? '开' : '关') + '，自动更新' + (autoInstallUpdate ? '开' : '关') + (pluginManagerSvc() ? '' : '（当前 DSH 不支持自动安装）') + (updateState.pending ? '，有新版本 ' + updateState.pending.latest + ' 待更新' : ''),
+      '长对话历史归档: ' + (() => { const v = archiveView(); return (v.enabled ? '开' : '关') + '（设置页）' + (v.envOverride !== null ? '，环境变量 SESSION_ARCHIVE 显式' + (v.envOverride ? '开，优先于开关' : '关，优先于开关') : '') + '，当前代理进程' + (v.active === null ? '是否生效未知（非本插件启动，重启代理后按开关生效）' : (v.active ? '已生效' : '未生效')); })(),
     ];
     return lines.join('\n');
   }
@@ -778,12 +1023,17 @@ export function apply(ctx, rawConfig = {}) {
 
   register({
     name: 'mcloud_proxy_check_update',
-    description: '检查 dsh-mcloud-proxy 插件是否有新版本：联网读 GitHub 仓库 LeeCael/dsh-mcloud-proxy main 分支的 package.json version，与本地版本比较。只报告结论与更新方式，不自动下载或执行任何代码。',
+    description: '检查 dsh-mcloud-proxy 插件是否有新版本：联网读 GitHub 仓库 LeeCael/dsh-mcloud-proxy main 分支的 package.json version，与本地版本比较，并附最近几条提交作为更新日志。只报告结论与更新方式；是否自动安装由设置页「自动更新」开关决定（默认关）。',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
     output: outSchema,
     async execute() {
       const r = await checkForUpdate();
-      return { text: r.message };
+      const lines = [r.message];
+      if (Array.isArray(r.changelog) && r.changelog.length) {
+        lines.push('最近更新：');
+        for (const c of r.changelog) lines.push('- ' + (c.date ? c.date + ' · ' : '') + c.title);
+      }
+      return { text: lines.join('\n') };
     },
   });
 
@@ -807,8 +1057,19 @@ export function apply(ctx, rawConfig = {}) {
     modelSelectionView,
     setEnabledModels,
     llmCatalogView,
+    archiveView,
+    setSessionArchive,
     pluginVersion: localPluginVersion(),
     checkForUpdate,
+    updateView,
+    setUpdateSettings,
+    dismissUpdateNotice,
+    installUpdateNow,
+    recordManualUpdateCheck: (r) => {
+      const pending = pendingUpdateFrom(r);
+      updateState.pending = pending;
+      saveUpdateState();
+    },
   });
   let webRegistered = false;
   const setupWeb = (host) => {
@@ -861,12 +1122,19 @@ export function apply(ctx, rawConfig = {}) {
   const boot = setTimeout(tick, 2500);
   if (boot.unref) boot.unref();
   cleanups.push(() => clearTimeout(boot));
+  // Startup auto update check: delayed so it never blocks plugin load or
+  // the first paint; throttled to once per 24h inside autoCheckUpdateOnce;
+  // silent unless a newer version exists (then the client popup shows it).
+  const updateBoot = setTimeout(() => { autoCheckUpdateOnce().catch(() => {}); }, 8000);
+  if (updateBoot.unref) updateBoot.unref();
+  cleanups.push(() => clearTimeout(updateBoot));
 
   // On plugin dispose, close only the helper window; leave the proxy serving as the user deployed it.
   const dispose = () => {
     disposed = true;
     clearInterval(timer);
     clearTimeout(boot);
+    clearTimeout(updateBoot);
     const child = captureChild;
     const port = capturePort;
     const daily = captureDaily;

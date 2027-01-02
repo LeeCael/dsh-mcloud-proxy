@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   toPiAiModels, buildProviderRowConfig, openaiBaseUrl, PROVIDER_ROUTE,
+  defaultContextWindow, MODEL_CONTEXT_WINDOWS, CONTEXT_WINDOW_CHOICES,
 } from '../lib/provider-sync.js';
 
 // 1) model mapping filters unavailable catalog entries by default and maps context + efforts
@@ -16,7 +17,31 @@ const apiModels = [
 const mapped = toPiAiModels(apiModels);
 assert.equal(mapped.length, 2);
 assert.equal(mapped[0].id, 'deepseek-v4.1-flash');
-assert.equal(mapped[0].contextWindow, 40000);
+// Nominal upstream limit (40000) must NOT become the DSH window: DSH compaction
+// reserves 32768 headroom, so 40000 would compact at ~7k tokens. Defaults are
+// per model tier: Qwen (nominal 800000) 262144, DeepSeek/GLM/Seed (40000)
+// 131072, Jiutian (9000) 65536. Per-model user choice beats the default;
+// the global config override beats both.
+assert.equal(mapped[0].contextWindow, 131072, 'DeepSeek default 128k');
+assert.equal(mapped[1].contextWindow, 262144, 'Qwen default 256k, not raw nominal 800000');
+assert.equal(toPiAiModels([{ id: 'glm-5.3', max_input_length: 40000 }])[0].contextWindow, 131072);
+assert.equal(toPiAiModels([{ id: 'doubao-seed-2.0-lite', max_input_length: 40000 }])[0].contextWindow, 131072);
+assert.equal(toPiAiModels([{ id: 'jiutian', max_input_length: 9000 }])[0].contextWindow, 65536);
+assert.equal(toPiAiModels([{ id: 'x' }])[0].contextWindow, 131072, 'unknown model: conservative default');
+assert.equal(toPiAiModels([{ id: 'future-big', max_input_length: 800000 }])[0].contextWindow, 262144, 'unknown big-nominal model tiers up');
+assert.equal(toPiAiModels([{ id: 'future-small', max_input_length: 40000 }])[0].contextWindow, 131072);
+// user picks a smaller window for one model; the other keeps its default
+const picked = toPiAiModels(apiModels, { contextWindows: { 'deepseek-v4.1-flash': 65536 } });
+assert.equal(picked[0].contextWindow, 65536, 'per-model user choice wins over default');
+assert.equal(picked[1].contextWindow, 262144, 'unpicked model keeps default');
+// global config override wins over per-model choice and default alike
+assert.equal(toPiAiModels(apiModels, { contextWindow: 524288, contextWindows: { 'deepseek-v4.1-flash': 65536 } })[0].contextWindow, 524288);
+assert.equal(toPiAiModels(apiModels, { contextWindow: 131072 })[1].contextWindow, 131072);
+// garbage per-model values fall back to the default, never through
+assert.equal(toPiAiModels(apiModels, { contextWindows: { 'deepseek-v4.1-flash': 'abc' } })[0].contextWindow, 131072);
+assert.equal(defaultContextWindow('huoshan_deepseek_v4_1_flash', 40000), 131072, 'raw upstream id also tabled');
+assert.ok(CONTEXT_WINDOW_CHOICES.includes(65536) && CONTEXT_WINDOW_CHOICES.includes(524288));
+assert.equal(MODEL_CONTEXT_WINDOWS['qwen3.8-max'], 262144);
 assert.equal(mapped[0].reasoningEfforts.off, 'off');
 assert.equal(mapped[0].reasoningEfforts.max, 'high');
 assert.equal(mapped[0].reasoningEfforts.xhigh, 'high');

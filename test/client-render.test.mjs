@@ -48,6 +48,9 @@ const summaryPayload = {
   },
   state: { lastCheckAt: Date.now(), lastCheckOk: true, lastError: '', capture: null, captureRunning: false, providerSync: null },
   llmCatalog: { registered: false, models: [] },
+  modelSelection: [],
+  archive: { enabled: true, envOverride: null, effectiveOnLaunch: true, active: true },
+  update: { autoCheck: true, autoInstall: false, canAutoInstall: true, lastAutoCheckAt: 0, pending: null, lastAutoInstall: null },
   credential: { apiKeyConfigured: true, apiKeyEnv: 'MCLOULD_API_KEY' },
 };
 
@@ -61,6 +64,10 @@ function setLoggedIn(yes) {
   summaryPayload.llmCatalog = yes
     ? { registered: true, displayName: '中国移动', models: [{ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' }, { id: 'qwen3.8-max', name: 'Qwen3.8 Max' }], reasoningSample: { defaultEffort: 'high', efforts: ['off', 'low', 'medium', 'high', 'xhigh', 'max'] } }
     : { registered: false, models: [] };
+  summaryPayload.modelSelection = yes ? [
+    { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', enabled: true, contextWindow: 131072, defaultContextWindow: 131072, contextWindowChoice: 0, contextWindowForced: 0 },
+    { id: 'qwen3.8-max', name: 'Qwen3.8 Max', enabled: true, contextWindow: 262144, defaultContextWindow: 262144, contextWindowChoice: 0, contextWindowForced: 0 },
+  ] : [];
 }
 
 const realDoc = globalThis.document;
@@ -72,12 +79,22 @@ globalThis.fetch = async (url, opts = {}) => {
   const b = opts.body ? JSON.parse(opts.body) : {};
   calls.push({ url, method, body: opts.body });
   if (url.endsWith('/summary')) return { ok: true, status: 200, text: async () => JSON.stringify(summaryPayload) };
+  if (url.endsWith('/update-status')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, pluginVersion: '1.2.0', update: summaryPayload.update }) };
   if (url.endsWith('/action')) {
     if (b.action === 'login') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, waiting: true, message: '已打开独立浏览器窗口，请在该窗口登录中国移动云盘' }) };
     if (b.action === 'reasoning') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '深度思考已生效：测试', result: { httpStatus: 200, elapsedMs: 1234, reasoningChars: 120, contentChars: 60, attempts: 1 } }) };
     if (b.action === 'logout') { setLoggedIn(false); return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '退出登录完成。已清除令牌。' }) }; }
-    if (b.action === 'checkUpdate') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, current: '1.2.0', latest: '1.3.0', updateAvailable: true, commit: 'a'.repeat(40), installTarget: 'github:LeeCael/dsh-mcloud-proxy#' + 'a'.repeat(40), repoUrl: 'https://github.com/LeeCael/dsh-mcloud-proxy', message: '有新版本 1.3.0（当前 1.2.0）。' }) };
+    if (b.action === 'checkUpdate') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, current: '1.2.0', latest: '1.3.0', updateAvailable: true, commit: 'a'.repeat(40), installTarget: 'github:LeeCael/dsh-mcloud-proxy#' + 'a'.repeat(40), repoUrl: 'https://github.com/LeeCael/dsh-mcloud-proxy', message: '有新版本 1.3.0（当前 1.2.0）。', changelog: [{ sha: 'a'.repeat(40), title: 'fix: 上下文窗口加下限', date: '2027-01-02' }, { sha: 'b'.repeat(40), title: 'feat: 检查更新显示更新日志', date: '2027-01-01' }] }) };
     if (b.action === 'syncModels') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '已将 12 个中国移动模型写入 DSH 模型选择器' }) };
+    if (b.action === 'setModels') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '已保存模型选择并同步到 DSH 模型选择器' }) };
+    if (b.action === 'setArchive') { summaryPayload.archive = { enabled: !!b.enabled, envOverride: null, effectiveOnLaunch: !!b.enabled, active: !!b.enabled }; return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '长对话历史归档已' + (b.enabled ? '开启' : '关闭') + '，代理已重启生效。', archive: summaryPayload.archive }) }; }
+    if (b.action === 'setUpdateSettings') {
+      if (typeof b.autoCheck === 'boolean') summaryPayload.update.autoCheck = b.autoCheck;
+      if (typeof b.autoInstall === 'boolean') summaryPayload.update.autoInstall = b.autoInstall;
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '自动检测更新已' + (summaryPayload.update.autoCheck ? '开启' : '关闭') + '；自动更新已' + (summaryPayload.update.autoInstall ? '开启' : '关闭') + '。', update: summaryPayload.update }) };
+    }
+    if (b.action === 'dismissUpdate') { summaryPayload.update.pending = null; return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '已关闭更新提示。', update: summaryPayload.update }) }; }
+    if (b.action === 'installUpdate') { summaryPayload.update.pending = null; return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '已自动更新到 1.3.0。如界面没有自动刷新，重启 DSH 后生效。', update: summaryPayload.update }) }; }
     return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '操作成功: ' + b.action }) };
   }
   return { ok: false, status: 404, text: async () => '{}' };
@@ -99,11 +116,14 @@ const ctx = {
   slots: { register: (opts, comp) => { slots.push({ opts, comp }); return () => {}; }, inject: (slot, cb) => cb() },
 };
 mod.apply(ctx);
-assert.equal(slots.length, 1);
+assert.equal(slots.length, 2, 'settings section + shell.overlay toast');
 assert.equal(slots[0].opts.name, 'settings.section');
 assert.equal(slots[0].opts.id, 'mcloud-proxy');
 assert.equal(slots[0].opts.label(), '中国移动云盘');
+assert.equal(slots[1].opts.name, 'shell.overlay');
+assert.equal(slots[1].opts.id, 'mcloud-proxy-update');
 const Comp = slots[0].comp;
+const ToastComp = slots[1].comp;
 
 function renderNode(node) {
   if (!node || typeof node !== 'object') return node;
@@ -211,6 +231,7 @@ assert.ok(calls.some((c) => c.body && JSON.parse(c.body).action === 'checkUpdate
 resetHooks();
 tree = renderNode(Comp({}));
 assert.ok(JSON.stringify(tree).includes('有新版本 1.3.0'), 'update result shown');
+assert.ok(JSON.stringify(tree).includes('最近更新') && JSON.stringify(tree).includes('2027-01-02 · fix: 上下文窗口加下限') && JSON.stringify(tree).includes('feat: 检查更新显示更新日志'), 'changelog list shown with dates and titles');
 const copyTargetBtn = findButtons(tree).find((b) => b.props['data-action'] === 'copy-install-target');
 assert.ok(copyTargetBtn, 'copy install target button appears when update available');
 await copyTargetBtn.props.onClick();
@@ -220,6 +241,177 @@ resetHooks();
 tree = renderNode(Comp({}));
 buttons = findButtons(tree);
 
+// ---- 3c. Per-model context window selectors: render, change, save ----
+{
+  const findSelects = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (node.type === 'select' && node.props['data-context-window']) out.push(node);
+    for (const c of (node.props && node.props.children) || []) findSelects(c, out);
+    return out;
+  };
+  resetHooks();
+  tree = renderNode(Comp({}));
+  const selects = findSelects(tree);
+  assert.equal(selects.length, 2, 'one context selector per model');
+  const dsSel = selects.find((x) => x.props['data-context-window'] === 'deepseek-v4.1-flash');
+  const qwSel = selects.find((x) => x.props['data-context-window'] === 'qwen3.8-max');
+  assert.ok(dsSel && qwSel, 'selectors for both models');
+  assert.ok(JSON.stringify(dsSel.props.children).includes('自动 (128k)'), 'DeepSeek auto shows its 128k default');
+  assert.ok(JSON.stringify(qwSel.props.children).includes('自动 (256k)'), 'Qwen auto shows its 256k default');
+  assert.ok(JSON.stringify(tree).includes('上下文大小'), 'context hint shown');
+  // pick 64k for DeepSeek, then save: payload must carry the choice
+  resetHooks();
+  dsSel.props.onChange({ target: { value: '65536' } });
+  resetHooks();
+  tree = renderNode(Comp({}));
+  const saveBtn = findButtons(tree).find((b) => JSON.stringify(b.props.children).includes('保存模型选择'));
+  assert.ok(saveBtn, 'save model selection button present');
+  calls.length = 0;
+  await saveBtn.props.onClick();
+  await settle(50);
+  const setCall = calls.find((c) => c.body && JSON.parse(c.body).action === 'setModels');
+  assert.ok(setCall, 'setModels action posted');
+  const payload = JSON.parse(setCall.body);
+  assert.deepEqual(payload.contextWindows, { 'deepseek-v4.1-flash': 65536 }, 'chosen context window rides along with save');
+  assert.ok(payload.models.includes('deepseek-v4.1-flash') && payload.models.includes('qwen3.8-max'));
+  resetHooks();
+  tree = renderNode(Comp({}));
+  buttons = findButtons(tree);
+}
+
+// ---- 3d. History archive toggle: renders on by default, toggling posts setArchive ----
+{
+  const findArchiveToggle = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (node.type === 'input' && node.props['data-archive-toggle']) out.push(node);
+    for (const c of (node.props && node.props.children) || []) findArchiveToggle(c, out);
+    return out;
+  };
+  resetHooks();
+  tree = renderNode(Comp({}));
+  assert.ok(JSON.stringify(tree).includes('长对话历史归档'), 'archive card shown when signed in');
+  assert.ok(JSON.stringify(tree).includes('当前代理进程：归档已生效'), 'archive active state shown');
+  let toggles = findArchiveToggle(tree);
+  assert.equal(toggles.length, 1, 'one archive toggle');
+  assert.equal(toggles[0].props.checked, true, 'archive toggle on by default');
+  calls.length = 0;
+  resetHooks();
+  await toggles[0].props.onChange({ target: { checked: false } });
+  await settle(50);
+  const archCall = calls.find((c) => c.body && JSON.parse(c.body).action === 'setArchive');
+  assert.ok(archCall, 'setArchive action posted');
+  assert.equal(JSON.parse(archCall.body).enabled, false, 'toggle off payload');
+  resetHooks();
+  tree = renderNode(Comp({}));
+  toggles = findArchiveToggle(tree);
+  assert.equal(toggles[0].props.checked, false, 'toggle reflects saved off state after reload');
+  assert.ok(JSON.stringify(tree).includes('长对话历史归档已关闭'), 'archive feedback shown in its card');
+  // restore on for later sections
+  resetHooks();
+  await toggles[0].props.onChange({ target: { checked: true } });
+  await settle(50);
+  resetHooks();
+  tree = renderNode(Comp({}));
+  buttons = findButtons(tree);
+}
+
+// ---- 3e. Auto-update toggles + bottom-right toast ----
+{
+  const findUpdateToggles = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (node.type === 'input' && node.props['data-update-toggle']) out.push(node);
+    for (const c of (node.props && node.props.children) || []) findUpdateToggles(c, out);
+    return out;
+  };
+  resetHooks();
+  tree = renderNode(Comp({}));
+  const treeStr = JSON.stringify(tree);
+  assert.ok(treeStr.includes('启动时自动检测更新（默认开）'), 'auto-check toggle label shown');
+  assert.ok(treeStr.includes('自动更新（发现新版自动安装）'), 'auto-install toggle label shown');
+  assert.ok(treeStr.includes('每天最多一次'), 'auto-check hint explains throttle + networking');
+  let toggles = findUpdateToggles(tree);
+  assert.equal(toggles.length, 2, 'two update toggles');
+  const autoCheckToggle = toggles.find((x) => x.props['data-update-toggle'] === 'auto-check');
+  const autoInstallToggle = toggles.find((x) => x.props['data-update-toggle'] === 'auto-install');
+  assert.equal(autoCheckToggle.props.checked, true, 'auto-check on by default');
+  assert.equal(autoInstallToggle.props.checked, false, 'auto-install off by default');
+  // turn auto-install on
+  calls.length = 0;
+  resetHooks();
+  await autoInstallToggle.props.onChange({ target: { checked: true } });
+  await settle(50);
+  const setCall = calls.find((c) => c.body && JSON.parse(c.body).action === 'setUpdateSettings');
+  assert.ok(setCall, 'setUpdateSettings posted');
+  assert.equal(JSON.parse(setCall.body).autoInstall, true);
+  resetHooks();
+  tree = renderNode(Comp({}));
+  toggles = findUpdateToggles(tree);
+  assert.equal(toggles.find((x) => x.props['data-update-toggle'] === 'auto-install').props.checked, true, 'auto-install toggle reflects saved state');
+  // turn auto-check off and back on
+  resetHooks();
+  await toggles.find((x) => x.props['data-update-toggle'] === 'auto-check').props.onChange({ target: { checked: false } });
+  await settle(50);
+  resetHooks();
+  tree = renderNode(Comp({}));
+  assert.equal(findUpdateToggles(tree).find((x) => x.props['data-update-toggle'] === 'auto-check').props.checked, false, 'auto-check can be turned off');
+  resetHooks();
+  await findUpdateToggles(tree).find((x) => x.props['data-update-toggle'] === 'auto-check').props.onChange({ target: { checked: true } });
+  await settle(50);
+
+  // Toast: no pending -> renders nothing; pending -> bottom-right card with
+  // version, changelog, install/copy/dismiss; theme via host CSS vars.
+  summaryPayload.update.pending = null;
+  hookState = []; resetHooks();
+  let toastTree = renderNode(ToastComp({}));
+  for (const run of pendingEffects) run();
+  await settle(20);
+  resetHooks();
+  toastTree = renderNode(ToastComp({}));
+  assert.equal(toastTree, null, 'toast hidden when no pending update');
+
+  summaryPayload.update.pending = {
+    current: '1.2.0', latest: '1.3.0', commit: 'a'.repeat(40),
+    installTarget: 'github:LeeCael/dsh-mcloud-proxy#' + 'a'.repeat(40),
+    changelog: [{ sha: 'a'.repeat(40), title: 'feat: 启动自动检测更新', date: '2027-01-02' }],
+    repoUrl: 'https://github.com/LeeCael/dsh-mcloud-proxy', checkedAt: Date.now(),
+  };
+  hookState = []; resetHooks();
+  toastTree = renderNode(ToastComp({}));
+  for (const run of pendingEffects) run();
+  await settle(3400); // first poll fires at 3s
+  resetHooks();
+  toastTree = renderNode(ToastComp({}));
+  const toastStr = JSON.stringify(toastTree);
+  assert.ok(toastStr.includes('插件有新版本 1.3.0'), 'toast shows new version');
+  assert.ok(toastStr.includes('1.2.0 → 1.3.0'), 'toast shows version jump');
+  assert.ok(toastStr.includes('feat: 启动自动检测更新'), 'toast shows changelog');
+  assert.ok(toastStr.includes('mcp_toast'), 'toast card class present');
+  const toastBtns = findButtons(toastTree);
+  assert.ok(toastBtns.some((b) => b.props['data-toast-action'] === 'install'), 'toast install button');
+  assert.ok(toastBtns.some((b) => b.props['data-toast-action'] === 'copy'), 'toast copy target button');
+  const dismissBtn = toastBtns.find((b) => b.props['data-toast-action'] === 'dismiss');
+  assert.ok(dismissBtn, 'toast dismiss button');
+  assert.ok(SRC.includes('.mcp_toast{color-scheme:light dark;position:fixed;right:20px;bottom:20px'), 'toast fixed bottom-right');
+  assert.ok(SRC.includes('var(--dsw-alias-bg-layer-1,light-dark(#ffffff,#1a1d24))'), 'toast bg uses host theme var with light-dark fallback');
+  assert.ok(SRC.includes('var(--dsw-alias-label-primary,light-dark(#1f2328,#e5e7eb))'), 'toast fg uses host theme var with light-dark fallback');
+  calls.length = 0;
+  resetHooks();
+  await dismissBtn.props.onClick();
+  await settle(30);
+  assert.ok(calls.some((c) => c.body && JSON.parse(c.body).action === 'dismissUpdate' && JSON.parse(c.body).version === '1.3.0'), 'dismiss posts version so it will not pop again');
+  resetHooks();
+  toastTree = renderNode(ToastComp({}));
+  assert.equal(toastTree, null, 'toast gone after dismiss');
+  summaryPayload.update.pending = null;
+  hookState = []; resetHooks();
+  tree = renderNode(Comp({}));
+  for (const run of pendingEffects) run();
+  await settle(40);
+  resetHooks();
+  tree = renderNode(Comp({}));
+  buttons = findButtons(tree);
+}
+
 // ---- 4. Reasoning result sits right under its button; no bottom-of-page feedback ----
 const reasoningBtn = buttons.find((b) => JSON.stringify(b.props.children).includes('深度思考自检'));
 await reasoningBtn.props.onClick();
@@ -227,7 +419,7 @@ await settle(50);
 resetHooks();
 tree = renderNode(Comp({}));
 const cards = findCards(tree);
-const reasoningCard = cards.find((c) => JSON.stringify(c).includes('mcp_select'));
+const reasoningCard = cards.find((c) => JSON.stringify(c).includes('mcp_select') && JSON.stringify(c).includes('深度思考自检'));
 assert.ok(reasoningCard && JSON.stringify(reasoningCard).includes('reasoning 120 chars'), 'reasoning metrics attached inside reasoning card');
 const rootKids = tree.props.children.filter(Boolean);
 const lastRoot = rootKids[rootKids.length - 1];
@@ -272,7 +464,7 @@ resetHooks();
 tree = renderNode(Comp({}));
 // after logout the backend summary reports logged out; only login + copy-link again
 buttons = findButtons(tree);
-assert.equal(buttons.length, 4, 'back to login view after logout (登录 + 复制登录链接 + 检查更新 + 复制更新安装目标)');
+assert.equal(buttons.length, 3, 'back to login view after logout (登录 + 复制登录链接 + 检查更新)');
 assert.ok(JSON.stringify(buttons.map((b) => b.props.children)).includes('登录'), 'the login button is back');
 assert.ok(JSON.stringify(tree).includes('登录中国移动云盘'));
 
