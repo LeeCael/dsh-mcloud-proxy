@@ -21,7 +21,10 @@ window.__ModuleLoader__.load({
       zh: {
         nav: '中国移动云盘',
         title: '中国移动云盘 AI 代理',
-        subtitle: 'mc-loud-proxy 运行时 · 登录凭据 · 深度思考自检',
+        subtitle: '登录后在模型选择器里选「中国移动」即可使用',
+        features: '功能',
+        advanced: '高级',
+        modelsCard: '模型',
         refresh: '刷新',
         loading: '正在读取…',
         loadFailed: '无法连接插件后端',
@@ -56,6 +59,11 @@ window.__ModuleLoader__.load({
         loginTitle: '登录中国移动云盘',
         loginDesc: '点击后会打开一个独立的浏览器窗口（与你的日常浏览器完全隔离，不影响其账号与数据）。在该窗口完成手机号验证码或扫码登录后，插件自动捕获凭据并关闭窗口。',
         loginBtn: '登录',
+        qrLoginBtn: '扫码登录',
+        qrLoginRefresh: '刷新二维码',
+        qrLoginHint: '用中国移动云盘 App 扫码即可登录，不用打开浏览器（Safari 也能用）。二维码 5 分钟有效，过期点刷新。',
+        qrLoginWaiting: '请用中国移动云盘 App 扫码登录',
+        qrLoginScanned: '已扫码，请在手机上确认登录',
         copyLoginLink: '复制登录链接',
         copyLoginLinkDone: '已复制登录链接到剪贴板，可直接粘贴到已打开的浏览器标签页中打开：',
         copyLoginLinkFail: '复制失败，请手动复制此链接：',
@@ -152,7 +160,10 @@ window.__ModuleLoader__.load({
       en: {
         nav: 'MCloud AI proxy',
         title: 'MCloud AI proxy',
-        subtitle: 'mc-loud-proxy runtime · credentials · reasoning check',
+        subtitle: 'After signing in, pick MCloud in the model selector',
+        features: 'Features',
+        advanced: 'Advanced',
+        modelsCard: 'Models',
         refresh: 'Refresh',
         loading: 'Loading…',
         loadFailed: 'Cannot reach plugin backend',
@@ -187,6 +198,11 @@ window.__ModuleLoader__.load({
         loginTitle: 'Sign in to MCloud',
         loginDesc: 'Click to open an isolated browser window (fully separate from your daily browser). Sign in there with SMS or QR; the plugin captures the credential automatically and closes the window.',
         loginBtn: 'Sign in',
+        qrLoginBtn: 'QR sign-in',
+        qrLoginRefresh: 'Refresh QR code',
+        qrLoginHint: 'Scan with the China Mobile Cloud app to sign in — no browser window needed (works in Safari too). The code is valid for 5 minutes.',
+        qrLoginWaiting: 'Scan with the China Mobile Cloud app',
+        qrLoginScanned: 'Scanned — confirm on your phone',
         copyLoginLink: 'Copy sign-in link',
         copyLoginLinkDone: 'Sign-in link copied. Paste it into a new tab of your open browser: ',
         copyLoginLinkFail: 'Copy failed — copy this link manually: ',
@@ -345,6 +361,27 @@ window.__ModuleLoader__.load({
 .mcp_toast .mcp_btn{background:var(--dsw-alias-bg-layer-2,light-dark(#f6f8fa,#232730));color:var(--dsw-alias-label-primary,light-dark(#1f2328,#e5e7eb));border-color:var(--dsw-alias-border-l1,light-dark(#d8dee4,#ffffff14))}
 .mcp_toast .mcp_btn.mcp_primary{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary,#3b82f6));border-color:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary,#3b82f6));color:var(--dsw-alias-label-primary-inverted,#fff)}
 .mcp_toast .mcp_msg{background:var(--dsw-alias-bg-layer-2,light-dark(#f6f8fa,#232730))}
+
+.mcp_root{max-width:760px}
+.mcp_card{border-radius:14px;padding:18px 20px;margin:14px 0}
+.mcp_card h3{font-size:13px;letter-spacing:.02em;color:var(--dsw-alias-label-secondary,#9ca3af);margin-bottom:12px}
+.mcp_textbtn{appearance:none;border:none;background:none;color:var(--dsw-alias-label-secondary,#9ca3af);font:inherit;font-size:13px;cursor:pointer;padding:6px 4px}
+.mcp_textbtn:hover:not(:disabled){color:var(--dsw-alias-label-primary,#e5e7eb)}
+.mcp_textbtn.mcp_danger{color:var(--dsw-alias-state-error-primary,#f87171)}
+.mcp_toggle{display:flex;gap:10px;align-items:flex-start;cursor:pointer;padding:10px 0}
+.mcp_toggle+.mcp_toggle{border-top:1px solid var(--dsw-alias-border-l1,#ffffff14)}
+.mcp_toggle input{margin-top:3px;accent-color:var(--dsw-alias-brand-primary,#3b82f6);width:16px;height:16px;flex:0 0 auto}
+.mcp_toggle b{font-size:14px;font-weight:600;display:block}
+.mcp_toggle small{display:block;font-size:12px;color:var(--dsw-alias-label-secondary,#9ca3af);margin-top:2px;line-height:1.55}
+.mcp_summary{display:flex;flex-wrap:wrap;gap:8px 28px;font-size:13px}
+.mcp_summary .mcp_key{flex:none}
+.mcp_details{border:1px solid var(--dsw-alias-border-l1,#ffffff14);border-radius:14px;padding:6px 20px;margin:14px 0;background:var(--dsw-alias-bg-layer-1,#1a1d24)}
+.mcp_details>summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--dsw-alias-label-secondary,#9ca3af);padding:12px 0;list-style:none}
+.mcp_details>summary::-webkit-details-marker{display:none}
+.mcp_details>summary::after{content:'›';float:right;font-size:16px}
+.mcp_details[open]>summary::after{transform:rotate(90deg)}
+.mcp_details .mcp_card{border:none;padding:8px 0;margin:0;background:none;border-radius:0}
+.mcp_details .mcp_card+.mcp_card{border-top:1px solid var(--dsw-alias-border-l1,#ffffff14)}
 `;
 
     function fmtTime(v) {
@@ -375,6 +412,7 @@ window.__ModuleLoader__.load({
       const [loginBusy, setLoginBusy] = useState(false);
       const [loginNote, setLoginNote] = useState('');
       const [copyNote, setCopyNote] = useState('');
+      const [qrBusy, setQrBusy] = useState(false);
       const [selectedModels, setSelectedModels] = useState(null);
       const [contextChoices, setContextChoices] = useState(null);
       const [updateBusy, setUpdateBusy] = useState(false);
@@ -408,7 +446,8 @@ window.__ModuleLoader__.load({
       // as a pending note, but no capture process is running, so the button must NOT stay busy.
       const captureRunning = !!(data && data.state && data.state.captureRunning);
       useEffect(() => {
-        if (!loginBusy && !captureRunning) return undefined;
+        const qrActive = data && data.qrLogin && ['waiting', 'scanned', 'verifying'].includes(data.qrLogin.status);
+        if (!loginBusy && !captureRunning && !qrActive) return undefined;
         const timer = setInterval(async () => {
           try {
             const j = await api('/summary');
@@ -416,7 +455,7 @@ window.__ModuleLoader__.load({
             if (j.health && j.health.loggedIn) {
               setLoginBusy(false);
               setLoginNote(t('loginSuccess'));
-            } else if (!(j.state && j.state.captureRunning)) {
+            } else if (!(j.state && j.state.captureRunning) && !(j.qrLogin && ['waiting', 'scanned', 'verifying'].includes(j.qrLogin.status))) {
               // The capture finished without a credential (window closed or timed out).
               setLoginBusy(false);
               const cap = j.state && j.state.capture;
@@ -425,7 +464,7 @@ window.__ModuleLoader__.load({
           } catch { /* keep polling quietly */ }
         }, 2000);
         return () => clearInterval(timer);
-      }, [loginBusy, captureRunning, loggedIn]);
+      }, [loginBusy, captureRunning, loggedIn, data && data.qrLogin && data.qrLogin.status]);
 
       // If the browser finished and captured but the page state has not flipped yet, reflect it.
       useEffect(() => {
@@ -508,6 +547,24 @@ window.__ModuleLoader__.load({
           setLoginNote(t('failed') + ': ' + e.message);
           setLoginBusy(false);
         }
+        try { await load(); } catch {}
+      };
+
+      const startQrLogin = async () => {
+        if (qrBusy) return;
+        setQrBusy(true);
+        try {
+          const r = await api('/action', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action: 'qrLogin' }),
+            timeout: 30000,
+          });
+          if (r && r.qrLogin) setData((prev) => (prev ? { ...prev, qrLogin: r.qrLogin } : prev));
+          if (r && !r.ok && r.message) setLoginNote(t('loginFailed') + '：' + r.message);
+        } catch (e) {
+          setLoginNote(t('loginFailed') + ': ' + e.message);
+        } finally { setQrBusy(false); }
         try { await load(); } catch {}
       };
 
@@ -610,7 +667,7 @@ window.__ModuleLoader__.load({
             h('h2', null, t('title')),
             h('div', { className: 'mcp_sub' }, health && health.loggedIn ? t('subtitle') : t('loginIdleTip')),
           ),
-          health && health.loggedIn ? h('button', { className: 'mcp_btn', type: 'button', disabled: !!busy || loginBusy, onClick: load }, t('refresh')) : null,
+          health && health.loggedIn ? h('button', { className: 'mcp_textbtn', type: 'button', disabled: !!busy || loginBusy, onClick: load }, t('refresh')) : null,
         ),
         error ? h('div', { className: 'mcp_msg err' }, error) : null,
         !data ? h('div', null, t('loading')) : null,
@@ -620,8 +677,22 @@ window.__ModuleLoader__.load({
           h('div', { className: 'mcp_actions', style: { marginTop: 12 } },
             h('button', { className: 'mcp_btn mcp_primary mcp_login_btn', type: 'button', disabled: loginBusy || captureRunning, onClick: startLogin },
               (loginBusy || captureRunning) ? t('busy') : t('loginBtn')),
+            h('button', { className: 'mcp_btn mcp_qr_login_btn', type: 'button', 'data-action': 'qr-login', disabled: qrBusy, onClick: startQrLogin },
+              qrBusy ? t('busy') : ((data.qrLogin && ['expired', 'cancelled', 'failed', 'extra-verify'].includes(data.qrLogin.status)) ? t('qrLoginRefresh') : t('qrLoginBtn'))),
             h('button', { className: 'mcp_btn mcp_copy_link_btn', type: 'button', 'data-action': 'copy-login-link', onClick: copyLoginLink }, t('copyLoginLink')),
           ),
+          data.qrLogin && data.qrLogin.qrSvg ? h('div', { className: 'mcp_qr', 'data-qr-login': data.qrLogin.status, style: { marginTop: 12, textAlign: 'center' } },
+            h('img', {
+              alt: t('qrLoginBtn'), width: 200, height: 200,
+              style: { width: 200, height: 200, background: '#fff', borderRadius: 8, padding: 8 },
+              src: 'data:image/svg+xml;utf8,' + encodeURIComponent(data.qrLogin.qrSvg),
+            }),
+            h('div', { className: 'mcp_hint', style: { marginTop: 8 } },
+              data.qrLogin.status === 'scanned' ? t('qrLoginScanned') : t('qrLoginWaiting')),
+          ) : null,
+          data.qrLogin && !data.qrLogin.qrSvg && data.qrLogin.message && data.qrLogin.status !== 'success'
+            ? h('div', { className: 'mcp_msg err', 'data-qr-login': data.qrLogin.status }, data.qrLogin.message) : null,
+          h('p', { className: 'mcp_hint' }, t('qrLoginHint')),
           copyNote ? h('div', { className: 'mcp_msg', 'data-feedback-group': 'copy-link' }, copyNote) : null,
           h('p', { className: 'mcp_hint' }, t('copyLoginLinkHint')),
           h('p', { className: 'mcp_hint' }, t('loginIdleHint')),
@@ -629,49 +700,68 @@ window.__ModuleLoader__.load({
         ) : null,
         data && health && health.loggedIn ? h('div', { 'data-card': 'signed-in' },
           (loginNote === t('loginSuccess')) ? h('div', { className: 'mcp_msg ok', 'data-feedback-group': 'login-success' }, t('loginSuccess') + '：' + t('loginSynced')) : null,
-          h('section', { className: 'mcp_card' },
-            h('h3', null, t('runtime'),
-              health && health.running ? h('span', { className: 'mcp_pill', style: { marginLeft: 8 } }, 'ON') : h('span', { className: 'mcp_pill off', style: { marginLeft: 8 } }, 'OFF')),
-            h('div', { className: 'mcp_grid' }, statusRows.map(([k, v]) => h('div', { className: 'mcp_row', key: k }, h('span', { className: 'mcp_key' }, k), h('span', { className: 'mcp_val' }, v)))),
-          ),
-          h('section', { className: 'mcp_card' },
-            h('h3', null, t('actions')),
-            h('div', { className: 'mcp_actions' },
-              h('button', { className: 'mcp_btn mcp_primary', type: 'button', disabled: !!busy, onClick: () => run('start') }, busy === 'start' ? t('busy') : t('start')),
-              h('button', { className: 'mcp_btn', type: 'button', disabled: !!busy, onClick: () => run('restart') }, t('restart')),
-              h('button', { className: 'mcp_btn mcp_danger', type: 'button', disabled: !!busy, onClick: () => run('stop') }, t('stop')),
+          h('section', { className: 'mcp_card', 'data-card': 'summary' },
+            h('div', { className: 'mcp_summary' },
+              h('span', { className: 'mcp_row' }, h('span', { className: 'mcp_key' }, t('account')), h('span', { className: 'mcp_val' }, String(health.accountMasked || '-'))),
+              h('span', { className: 'mcp_row' }, h('span', { className: 'mcp_key' }, t('runtime')),
+                health.running ? h('span', { className: 'mcp_pill' }, t('running')) : h('span', { className: 'mcp_pill off' }, t('stopped'))),
+              h('span', { className: 'mcp_row' }, h('span', { className: 'mcp_key' }, t('expiresAt')), h('span', { className: 'mcp_val' }, fmtTime(health.tokenExpiresAt))),
             ),
-            renderFeedback('proxy'),
-            h('div', { className: 'mcp_actions', style: { marginTop: 8 } },
-              h('button', { className: 'mcp_btn', type: 'button', disabled: !!busy, onClick: () => run('check') }, t('check')),
-              h('button', { className: 'mcp_btn mcp_primary', type: 'button', disabled: !!busy, onClick: () => run('capture') }, busy === 'capture' ? t('busy') : t('capture')),
-              st && st.captureRunning ? h('button', { className: 'mcp_btn', type: 'button', disabled: !!busy, onClick: () => run('stopCapture') }, t('stopCapture')) : null,
-              h('button', { className: 'mcp_btn mcp_danger', type: 'button', disabled: !!busy, onClick: () => setConfirmLogout(true) }, t('logout')),
+            h('div', { className: 'mcp_actions', style: { marginTop: 14 } },
+              h('button', { className: 'mcp_btn mcp_primary', type: 'button', disabled: !!busy, onClick: () => run('syncModels') }, busy === 'syncModels' ? t('busy') : t('syncModels')),
+              h('button', { className: 'mcp_textbtn mcp_danger', type: 'button', disabled: !!busy, onClick: () => setConfirmLogout(true) }, t('logout')),
             ),
-            renderFeedback('credential'),
+            renderFeedback('sync'),
             renderFeedback('logout'),
-            h('p', { className: 'mcp_hint' }, t('hint')),
+          ),
+          h('section', { className: 'mcp_card', 'data-card': 'features' },
+            h('h3', null, t('features')),
+                      h('label', { className: 'mcp_toggle' },
+              h('input', {
+                type: 'checkbox', 'data-web-search-toggle': 'true',
+                checked: !(data.webSearch && data.webSearch.enabled === false),
+                disabled: !!busy,
+                onChange: (e) => run('setWebSearch', { enabled: !!e.target.checked }),
+              }),
+              h('span', null, h('b', null, t('webSearchTitle')), h('small', null, t('webSearchHint'))),
+            ),
+            data.webSearch && data.webSearch.envOverride !== null && data.webSearch.envOverride !== undefined
+              ? h('p', { className: 'mcp_hint' }, t('webSearchEnvOverride'))
+              : h('p', { className: 'mcp_hint' },
+                  data.webSearch && data.webSearch.active === true ? t('webSearchActive')
+                    : data.webSearch && data.webSearch.active === false ? t('webSearchInactive')
+                      : t('webSearchUnknown')),
+            renderFeedback('webSearch'),
+          
+                      h('label', { className: 'mcp_toggle' },
+              h('input', {
+                type: 'checkbox', 'data-archive-toggle': 'true',
+                checked: !(data.archive && data.archive.enabled === false),
+                disabled: !!busy,
+                onChange: (e) => run('setArchive', { enabled: !!e.target.checked }),
+              }),
+              h('span', null, h('b', null, t('archiveTitle')), h('small', null, t('archiveHint'))),
+            ),
+            data.archive && data.archive.envOverride !== null && data.archive.envOverride !== undefined
+              ? h('p', { className: 'mcp_hint' }, t('archiveEnvOverride'))
+              : h('p', { className: 'mcp_hint' },
+                  data.archive && data.archive.active === true ? t('archiveActive')
+                    : data.archive && data.archive.active === false ? t('archiveInactive')
+                      : t('archiveUnknown')),
+            renderFeedback('archive'),
+          
           ),
           h('section', { className: 'mcp_card' },
-            h('h3', null, t('providerCard')),
+            h('h3', null, t('modelsCard')),
             h('p', { className: 'mcp_hint', style: { margin: '0 0 10px' } },
               (llmCatalog && llmCatalog.registered)
                 ? (t('providerRegistered') + ` · ${((llmCatalog.models || []).length)} models · mclould`)
                 : t('providerMissing')),
-            (llmCatalog && llmCatalog.registered && (llmCatalog.models || []).length)
-              ? h('div', { className: 'mcp_grid', 'data-catalog': 'models' },
-                  llmCatalog.models.map((m) => h('div', { className: 'mcp_row', key: m.id }, h('span', { className: 'mcp_key' }, m.id), h('span', { className: 'mcp_val' }, m.name)))
-                )
-              : null,
             h('p', { className: 'mcp_hint', style: { margin: '8px 0 10px' } }, t('providerAuto')),
-            h('div', { className: 'mcp_actions' },
-              h('button', { className: 'mcp_btn mcp_primary', type: 'button', disabled: !!busy, onClick: () => run('syncModels') }, busy === 'syncModels' ? t('busy') : t('syncModels')),
-            ),
-            renderFeedback('sync'),
           ),
           data && data.modelSelection && data.modelSelection.length
             ? h('section', { className: 'mcp_card', 'data-card': 'model-selection' },
-                h('h3', null, t('modelSelectTitle')),
+                
                 h('p', { className: 'mcp_hint', style: { margin: '0 0 10px' } }, t('modelSelectHint')),
                 h('p', { className: 'mcp_hint', style: { margin: '0 0 10px' } },
                   data.modelSelection.some((m) => m.contextWindowForced) ? t('contextForced') : t('contextHint')),
@@ -711,7 +801,7 @@ window.__ModuleLoader__.load({
                   }),
                 ),
                 h('div', { className: 'mcp_actions', style: { marginTop: 10 } },
-                  h('button', { className: 'mcp_btn', type: 'button', disabled: !!busy || !selectedModels || !selectedModels.length, onClick: () => {
+                  h('button', { className: 'mcp_textbtn', type: 'button', disabled: !!busy || !selectedModels || !selectedModels.length, onClick: () => {
                     const all = data.modelSelection.map((m) => m.id);
                     const cur = selectedModels || [];
                     const next = cur.length === all.length ? [] : all;
@@ -726,45 +816,23 @@ window.__ModuleLoader__.load({
                 renderFeedback('sync'),
               )
             : null,
-          h('section', { className: 'mcp_card', 'data-card': 'session-archive' },
-            h('h3', null, t('archiveTitle')),
-            h('label', { style: { display: 'flex', gap: 8, alignItems: 'baseline', cursor: 'pointer', fontSize: 13 } },
-              h('input', {
-                type: 'checkbox', 'data-archive-toggle': 'true',
-                checked: !(data.archive && data.archive.enabled === false),
-                disabled: !!busy,
-                onChange: (e) => run('setArchive', { enabled: !!e.target.checked }),
-              }),
-              h('span', null, t('archiveLabel')),
+          h('details', { className: 'mcp_details', 'data-card': 'advanced' },
+            h('summary', null, t('advanced')),
+          h('section', { className: 'mcp_card' },
+            h('h3', null, t('actions')),
+            h('div', { className: 'mcp_actions' },
+              h('button', { className: 'mcp_btn', type: 'button', disabled: !!busy, onClick: () => run('start') }, busy === 'start' ? t('busy') : t('start')),
+              h('button', { className: 'mcp_btn', type: 'button', disabled: !!busy, onClick: () => run('restart') }, t('restart')),
+              h('button', { className: 'mcp_btn mcp_danger', type: 'button', disabled: !!busy, onClick: () => run('stop') }, t('stop')),
             ),
-            h('p', { className: 'mcp_hint' }, t('archiveHint')),
-            data.archive && data.archive.envOverride !== null && data.archive.envOverride !== undefined
-              ? h('p', { className: 'mcp_hint' }, t('archiveEnvOverride'))
-              : h('p', { className: 'mcp_hint' },
-                  data.archive && data.archive.active === true ? t('archiveActive')
-                    : data.archive && data.archive.active === false ? t('archiveInactive')
-                      : t('archiveUnknown')),
-            renderFeedback('archive'),
-          ),
-          h('section', { className: 'mcp_card', 'data-card': 'web-search' },
-            h('h3', null, t('webSearchTitle')),
-            h('label', { style: { display: 'flex', gap: 8, alignItems: 'baseline', cursor: 'pointer', fontSize: 13 } },
-              h('input', {
-                type: 'checkbox', 'data-web-search-toggle': 'true',
-                checked: !(data.webSearch && data.webSearch.enabled === false),
-                disabled: !!busy,
-                onChange: (e) => run('setWebSearch', { enabled: !!e.target.checked }),
-              }),
-              h('span', null, t('webSearchLabel')),
+            renderFeedback('proxy'),
+            h('div', { className: 'mcp_actions', style: { marginTop: 8 } },
+              h('button', { className: 'mcp_btn', type: 'button', disabled: !!busy, onClick: () => run('check') }, t('check')),
+              h('button', { className: 'mcp_btn', type: 'button', disabled: !!busy, onClick: () => run('capture') }, busy === 'capture' ? t('busy') : t('capture')),
+              st && st.captureRunning ? h('button', { className: 'mcp_btn', type: 'button', disabled: !!busy, onClick: () => run('stopCapture') }, t('stopCapture')) : null,
             ),
-            h('p', { className: 'mcp_hint' }, t('webSearchHint')),
-            data.webSearch && data.webSearch.envOverride !== null && data.webSearch.envOverride !== undefined
-              ? h('p', { className: 'mcp_hint' }, t('webSearchEnvOverride'))
-              : h('p', { className: 'mcp_hint' },
-                  data.webSearch && data.webSearch.active === true ? t('webSearchActive')
-                    : data.webSearch && data.webSearch.active === false ? t('webSearchInactive')
-                      : t('webSearchUnknown')),
-            renderFeedback('webSearch'),
+            renderFeedback('credential'),
+            h('p', { className: 'mcp_hint' }, t('hint')),
           ),
           h('section', { className: 'mcp_card' },
             h('h3', null, t('reasoning')),
@@ -775,13 +843,19 @@ window.__ModuleLoader__.load({
               h('label', { className: 'mcp_row' }, h('span', { className: 'mcp_key' }, t('model')),
                 h('select', { className: 'mcp_select', value: model, onChange: (e) => setModel(e.target.value) },
                   [model, 'deepseek-v4.1-flash', 'qwen3.8-max', 'glm-5.3', 'deepseek-v4-pro'].filter((v, i, a) => a.indexOf(v) === i).map((v) => h('option', { key: v, value: v }, v)))),
-              h('button', { className: 'mcp_btn mcp_primary', type: 'button', disabled: !!busy, onClick: () => run('reasoning', { effort, model }) }, busy === 'reasoning' ? t('busy') : t('reasoning')),
+              h('button', { className: 'mcp_btn', type: 'button', disabled: !!busy, onClick: () => run('reasoning', { effort, model }) }, busy === 'reasoning' ? t('busy') : t('reasoning')),
             ),
             renderFeedback('reasoning'),
           ),
           h('section', { className: 'mcp_card' },
+            h('h3', null, t('runtime'),
+              health && health.running ? h('span', { className: 'mcp_pill', style: { marginLeft: 8 } }, 'ON') : h('span', { className: 'mcp_pill off', style: { marginLeft: 8 } }, 'OFF')),
+            h('div', { className: 'mcp_grid' }, statusRows.map(([k, v]) => h('div', { className: 'mcp_row', key: k }, h('span', { className: 'mcp_key' }, k), h('span', { className: 'mcp_val' }, v)))),
+          ),
+          h('section', { className: 'mcp_card' },
             h('h3', null, t('config')),
             h('div', { className: 'mcp_grid' }, configRows.map(([k, v]) => h('div', { className: 'mcp_row', key: k }, h('span', { className: 'mcp_key' }, k), h('span', { className: 'mcp_val' }, v)))),
+          ),
           ),
         ) : null,
         data ? h('section', { className: 'mcp_card', 'data-card': 'update' },
@@ -817,7 +891,7 @@ window.__ModuleLoader__.load({
                 t('updateAvailableTitle') + '：' + data.update.pending.current + ' → ' + data.update.pending.latest)
             : null,
           h('div', { className: 'mcp_actions', style: { marginTop: 10 } },
-            h('button', { className: 'mcp_btn mcp_primary', type: 'button', 'data-action': 'check-update', disabled: updateBusy, onClick: runCheckUpdate },
+            h('button', { className: 'mcp_btn', type: 'button', 'data-action': 'check-update', disabled: updateBusy, onClick: runCheckUpdate },
               updateBusy ? t('checkingUpdate') : t('checkUpdate')),
             updateResult && updateResult.updateAvailable && updateResult.installTarget
               ? h('button', { className: 'mcp_btn', type: 'button', 'data-action': 'copy-install-target', onClick: copyInstallTarget }, t('copyInstallTarget'))
@@ -826,7 +900,7 @@ window.__ModuleLoader__.load({
               ? h('button', { className: 'mcp_btn mcp_primary', type: 'button', 'data-action': 'install-update', disabled: !!busy, onClick: () => run('installUpdate') },
                   busy === 'installUpdate' ? t('installingUpdate') : t('installNow'))
               : null,
-            h('a', { className: 'mcp_btn', href: 'https://github.com/LeeCael/dsh-mcloud-proxy', target: '_blank', rel: 'noreferrer', style: { textDecoration: 'none' } }, t('repoLink')),
+            h('a', { className: 'mcp_textbtn', href: 'https://github.com/LeeCael/dsh-mcloud-proxy', target: '_blank', rel: 'noreferrer', style: { textDecoration: 'none' } }, t('repoLink')),
           ),
           updateResult ? h('div', { className: 'mcp_msg ' + (updateResult.ok ? (updateResult.updateAvailable ? '' : 'ok') : 'err'), 'data-feedback-group': 'update' }, updateResult.message || '') : null,
           updateResult && Array.isArray(updateResult.changelog) && updateResult.changelog.length

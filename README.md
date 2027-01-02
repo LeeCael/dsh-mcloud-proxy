@@ -8,7 +8,7 @@
 
 1. 在 DSH 插件页安装并启用 `dsh-mcloud-proxy`（可以直接用 GitHub 地址 `github:LeeCael/dsh-mcloud-proxy` 联网安装）。
 2. 打开 DSH「设置 → 中国移动云盘」，点「登录」。
-3. 会弹出一个独立的浏览器窗口，在里面用手机号验证码或扫码登录中国移动云盘。
+3. 两种登录方式任选：「扫码登录」直接在设置页出二维码，用中国移动云盘 App 扫一下就行，不用打开浏览器（Safari 里也能用）；「登录」会弹出一个独立的浏览器窗口，在里面用手机号验证码或扫码登录。
 4. 登录成功后窗口自动关闭，模型自动同步到模型选择器。在模型下拉里选「中国移动」下面的模型，比如 DeepSeek V4.1 Flash，就能开始用了。
 
 就这么多，不需要改任何配置文件。
@@ -66,4 +66,4 @@
 
 ## 灵感来源 / 致谢
 
-本插件内置了 UP 主 **LZP665** 的开源项目 [lzp665/mc-loud-proxy](https://github.com/lzp665/mc-loud-proxy) 的代理运行时（`runtime/server.mjs` 等文件来自该项目），在此基础上做了 DSH 插件封装：设置页、隔离浏览器登录、模型自动同步与版本兼容层。灵感来自他的 B 站视频 [https://b23.tv/sJSijaA](https://b23.tv/sJSijaA)，感谢原作者的分享。本插件并非原作者的官方作品，代理运行时的版权归原作者所有。
+本插件内置了 UP 主 **LZP665** 的项目 [lzp665/mc-loud-proxy](https://github.com/lzp665/mc-loud-proxy) 的代理运行时（`runtime/server.mjs` 等文件来自该项目），在此基础上做了 DSH 插件封装：设置页、隔离浏览器登录、模型自动同步与版本兼容层。灵感来自他的 B 站视频 [https://b23.tv/sJSijaA](https://b23.tv/sJSijaA)，感谢原作者的分享。本插件并非原作者的官方作品，代理运行时的版权归原作者所有。

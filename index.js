@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { defaultDataDir, httpJson, maskAccount, proxyHealth as probeHealth, launchProxy, readRuntimeConfig, sleep, sessionArchiveView, webSearchView } from './lib/proxy.js';
+import { defaultDataDir, httpJson, maskAccount, proxyHealth as probeHealth, launchProxy, migrateLegacyStateFiles, migrateRuntimeState, readRuntimeConfig, sleep, sessionArchiveView, webSearchView } from './lib/proxy.js';
 import { probeReasoning } from './lib/probe.js';
 import { closeBrowser, closeTarget, resolveBrowser, wipeBrowserProfile } from './lib/browser.js';
 import { createSettingsApi } from './lib/api.js';
@@ -14,6 +14,8 @@ import {
   CONTEXT_WINDOW_CHOICES, defaultContextWindow,
 } from './lib/provider-sync.js';
 import { mergeSources, presentSearchCall, presentSearchResult, webSearchOutput } from './lib/web-search.js';
+import { QrLoginSession, pcAuthorization } from './lib/qr-login.js';
+import { qrSvg } from './lib/qr-svg.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER = path.join(HERE, 'lib', 'capture-runner.mjs');
@@ -114,6 +116,11 @@ export function apply(ctx, rawConfig = {}) {
   const runtimeDir = resolveRuntimeDir(config);
   const dir = stateDir(config);
   fs.mkdirSync(dir, { recursive: true });
+  // Login state lives in the state dir, never the package dir (updates
+  // replace the package). Migrate pre-1.5 package/tmp state before any
+  // config read so upgrading never logs the user out.
+  try { migrateLegacyStateFiles(dir); } catch {}
+  try { migrateRuntimeState(runtimeDir, dir); } catch {}
   const statePath = path.join(dir, 'state.json');
   const markerPath = path.join(dir, 'capture.pid.json');
   const modelsSelectionPath = path.join(dir, 'enabled-models.json');
@@ -424,7 +431,7 @@ export function apply(ctx, rawConfig = {}) {
         if (typeof hit === 'string' && hit) return hit;
       }
     } catch { /* fall through */ }
-    const cfg = readRuntimeConfig(runtimeDir);
+    const cfg = readRuntimeConfig(dir);
     return String(cfg.apiKey || '');
   }
 
@@ -444,7 +451,7 @@ export function apply(ctx, rawConfig = {}) {
         if (!(await probeHealth(base))) break;
       }
     }
-    const launched = launchProxy(runtimeDir, { ...config, sessionArchive: sessionArchiveEnabled, webSearch: webSearchEnabled });
+    const launched = launchProxy(runtimeDir, { ...config, stateDir: dir, sessionArchive: sessionArchiveEnabled, webSearch: webSearchEnabled });
     archiveActiveKnown = launched.sessionArchive;
     webSearchActiveKnown = launched.webSearch;
     state.startedByPlugin = true;
@@ -455,7 +462,7 @@ export function apply(ctx, rawConfig = {}) {
       health = await probeHealth(base);
       if (health) return health;
     }
-    throw new Error('代理进程已启动但健康检查未通过，请查看 ' + path.join(runtimeDir, 'server.log') + ' 与 server.log.err');
+    throw new Error('代理进程已启动但健康检查未通过，请查看 ' + path.join(dir, 'server.log') + ' 与 server.log.err');
   }
 
   function writeCaptureResult(result) {
@@ -495,7 +502,7 @@ export function apply(ctx, rawConfig = {}) {
       try { fs.unlinkSync(markerPath); } catch {}
     }
     const args = {
-      runtimeDir, base,
+      runtimeDir, stateDir: dir, base,
       captureUrl: config.captureUrl || DEFAULTS.captureUrl,
       debugPort: Number(config.debugPort) || 0,
       browserPath: config.browserPath || '',
@@ -625,6 +632,119 @@ export function apply(ctx, rawConfig = {}) {
     return { started: true, running: true, message: '已打开独立浏览器窗口，请在该窗口登录中国移动云盘', promise };
   }
 
+  // ---- QR sign-in (pure HTTP, no browser; works in Safari too) ------------
+  // In-memory only: the QR content is a short-lived session secret, so it is
+  // never persisted to state.json or logged. The Settings page receives the
+  // rendered SVG over the same-origin API and polls /summary for status.
+  let qrLoginState = null; // { status, message, expiresAt, qrSvg, accountMasked }
+  let qrLoginPromise = null;
+  const qrLoginView = () => (qrLoginState ? { ...qrLoginState } : null);
+
+  async function acceptQrCredential(account, token) {
+    const health = await ensureRunning().catch((e) => { state.lastError = e.message; save(); return null; });
+    if (!health) return { ok: false, error: state.lastError || '代理未运行' };
+    const previousAuth = String(readRuntimeConfig(dir).authorization || '').trim();
+    const auth = pcAuthorization(account, token);
+    const saved = await httpJson(base + '/setup', { method: 'POST', body: { text: auth }, timeoutMs: 12000 });
+    if (!saved.ok || !saved.data || !saved.data.ok) {
+      return { ok: false, error: '代理拒绝保存: ' + ((saved.data && (saved.data.error && (saved.data.error.message || saved.data.error))) || ('HTTP ' + saved.status)) };
+    }
+    const test = await httpJson(base + '/setup/test', { timeoutMs: 30000 });
+    if (!(test.ok && test.data && test.data.ok)) {
+      // Roll back so a rejected pc: ticket never replaces a working login.
+      if (previousAuth && previousAuth !== auth) {
+        await httpJson(base + '/setup', { method: 'POST', body: { text: previousAuth }, timeoutMs: 8000 }).catch(() => {});
+      }
+      return { ok: false, error: '扫码凭据未通过上游校验: ' + ((test.data && test.data.error) || ('HTTP ' + test.status)) };
+    }
+    const result = {
+      ok: true,
+      accountMasked: maskAccount(String(saved.data.account || account)),
+      expiresAt: saved.data.expiresAt || null,
+      source: 'qr-login',
+      modelCount: (test.data && test.data.count) || 0,
+    };
+    writeCaptureResult(result);
+    if (config.autoSyncModels !== false) {
+      try {
+        const sync = await syncModelsToDsh();
+        result.syncMessage = sync.message;
+      } catch (e) {
+        result.syncMessage = '模型自动同步失败：' + (e.message || e);
+      }
+      writeCaptureResult(result);
+    }
+    return result;
+  }
+
+  /**
+   * Start (or refresh) a QR sign-in session. Returns the rendered QR SVG and
+   * expiry immediately; polling continues in the background and the Settings
+   * page observes status via /summary. On phone confirmation the credential
+   * goes through the same save+verify+sync chain as browser capture.
+   */
+  async function beginQrLogin() {
+    if (qrLoginPromise && qrLoginState && (qrLoginState.status === 'waiting' || qrLoginState.status === 'scanned')) {
+      return { ok: true, running: true, qrLogin: qrLoginView(), message: '二维码已生成，请用中国移动云盘 App 扫码' };
+    }
+    const session = new QrLoginSession();
+    let started;
+    try {
+      started = await session.start();
+    } catch (e) {
+      qrLoginState = { status: 'failed', message: '生成二维码失败：' + (e.message || e), expiresAt: 0, qrSvg: '' };
+      return { ok: false, qrLogin: qrLoginView(), message: qrLoginState.message };
+    }
+    qrLoginState = {
+      status: 'waiting',
+      message: '请用中国移动云盘 App 扫码登录',
+      expiresAt: started.expiresAt,
+      qrSvg: qrSvg(started.url),
+      accountMasked: '',
+    };
+    log('qr login started');
+    qrLoginPromise = (async () => {
+      try {
+        const result = await session.wait({
+          onStatus: (status) => {
+            if (!qrLoginState) return;
+            qrLoginState.status = status;
+            qrLoginState.message = status === 'scanned'
+              ? '已扫码，请在手机上确认登录'
+              : status === 'waiting' ? '请用中国移动云盘 App 扫码登录' : qrLoginState.message;
+          },
+        });
+        if (result.status === 'confirmed') {
+          qrLoginState = { ...qrLoginState, status: 'verifying', message: '已确认，正在校验凭据…', qrSvg: '' };
+          const accepted = await acceptQrCredential(result.account, result.token);
+          if (accepted.ok) {
+            loggedInNotice = accepted.accountMasked || '已登录';
+            qrLoginState = {
+              status: 'success',
+              message: '扫码登录成功：账号 ' + accepted.accountMasked + (accepted.syncMessage ? '；' + accepted.syncMessage : ''),
+              expiresAt: 0, qrSvg: '', accountMasked: accepted.accountMasked,
+            };
+          } else {
+            qrLoginState = { status: 'failed', message: accepted.error, expiresAt: 0, qrSvg: '' };
+          }
+        } else {
+          qrLoginState = {
+            status: result.status,
+            message: result.message || '扫码登录未完成',
+            expiresAt: 0, qrSvg: '',
+          };
+        }
+      } catch (e) {
+        qrLoginState = { status: 'failed', message: '扫码登录失败：' + (e.message || e), expiresAt: 0, qrSvg: '' };
+      } finally {
+        qrLoginPromise = null;
+        log('qr login finished', qrLoginState && qrLoginState.status);
+      }
+      return qrLoginState;
+    })();
+    return { ok: true, running: true, qrLogin: qrLoginView(), message: '二维码已生成，请用中国移动云盘 App 扫码' };
+  }
+
   async function probePortAlive() {
     if (!capturePort) return false;
     try {
@@ -640,7 +760,7 @@ export function apply(ctx, rawConfig = {}) {
   async function syncModelsToDsh({ includeUnavailable = false } = {}) {
     // Proxy's config.json apiKey is authoritative for authenticating TO the proxy;
     // MCLOULD_API_KEY is the credential ref DSH's pi-ai reads and must be aligned to it.
-    let runtimeKey = String(readRuntimeConfig(runtimeDir).apiKey || '').trim();
+    let runtimeKey = String(readRuntimeConfig(dir).apiKey || '').trim();
     if (!runtimeKey) {
       // Fresh installs ship without a proxy apiKey. Generate one so DSH's pi-ai has a non-empty key
       // to send; the proxy hot-applies and persists it through its own setup endpoint.
@@ -648,7 +768,7 @@ export function apply(ctx, rawConfig = {}) {
       try {
         const r = await httpJson(base + '/setup/config', { method: 'POST', body: { apiKey: generated }, timeoutMs: 8000 });
         if (!r.ok || !r.data || !r.data.ok) throw new Error((r.data && r.data.error && (r.data.error.message || r.data.error)) || ('HTTP ' + r.status));
-        runtimeKey = String(readRuntimeConfig(runtimeDir).apiKey || generated).trim();
+        runtimeKey = String(readRuntimeConfig(dir).apiKey || generated).trim();
       } catch (e) {
         return { ok: false, message: '自动生成代理 apiKey 失败：' + (e.message || e) };
       }
@@ -698,7 +818,7 @@ export function apply(ctx, rawConfig = {}) {
 
   /** Return the union of proxy-available models and currently selected ids, with `enabled` flags. */
   async function modelSelectionView() {
-    const key = String(readRuntimeConfig(runtimeDir).apiKey || '').trim() || (await apiKey());
+    const key = String(readRuntimeConfig(dir).apiKey || '').trim() || (await apiKey());
     let list = [];
     try { list = await fetchProxyModels(base, key); } catch {}
     const available = toPiAiModels(list, { includeUnavailable: false });
@@ -725,7 +845,7 @@ export function apply(ctx, rawConfig = {}) {
   }
 
   async function setEnabledModels(ids, contextWindows) {
-    const key = String(readRuntimeConfig(runtimeDir).apiKey || '').trim() || (await apiKey());
+    const key = String(readRuntimeConfig(dir).apiKey || '').trim() || (await apiKey());
     let list = [];
     try { list = await fetchProxyModels(base, key); } catch {}
     const available = toPiAiModels(list, { includeUnavailable: false });
@@ -795,16 +915,21 @@ export function apply(ctx, rawConfig = {}) {
         capturePort = 0;
         try { fs.unlinkSync(markerPath); } catch {}
       }
-      // 1) Wipe proxy config.json credentials (keep apiKey/adminToken/host/port/model intact).
-      const cfgPath = path.join(runtimeDir, 'config.json');
-      const cfg = readRuntimeConfig(runtimeDir);
-      const nextCfg = { ...cfg, authorization: '', realToken: '', account: '', userId: '' };
-      delete nextCfg.sessions;
-      const tmp = cfgPath + '.mcloud-tmp';
-      fs.writeFileSync(tmp, JSON.stringify(nextCfg, null, 2), { mode: 0o600 });
-      fs.renameSync(tmp, cfgPath);
-      // Clear runtime session bindings as well so a later login starts clean.
-      try { fs.writeFileSync(path.join(runtimeDir, 'sessions.json'), '{}', { mode: 0o600 }); } catch {}
+      // 1) Wipe proxy config.json credentials in the state dir AND any
+      // pre-1.5 package-dir residue (keep apiKey/adminToken/host/port/model).
+      for (const wipeDir of [...new Set([dir, runtimeDir])]) {
+        const cfgPath = path.join(wipeDir, 'config.json');
+        if (!fs.existsSync(cfgPath) && wipeDir !== dir) continue;
+        const cfg = readRuntimeConfig(wipeDir);
+        const nextCfg = { ...cfg, authorization: '', realToken: '', account: '', userId: '' };
+        delete nextCfg.sessions;
+        const tmp = cfgPath + '.mcloud-tmp';
+        try {
+          fs.writeFileSync(tmp, JSON.stringify(nextCfg, null, 2), { mode: 0o600 });
+          fs.renameSync(tmp, cfgPath);
+        } catch { if (wipeDir === dir) throw new Error('清除登录凭据失败'); }
+        try { fs.writeFileSync(path.join(wipeDir, 'sessions.json'), '{}', { mode: 0o600 }); } catch {}
+      }
       // 2) Restart proxy if running so its in-memory CFG drops the old Basic header.
       if (wasRunning) {
         try { await ensureRunning({ restart: true }); } catch (e) { state.lastError = e.message; }
@@ -848,7 +973,7 @@ export function apply(ctx, rawConfig = {}) {
     state.lastCheckOk = !!health;
     let probe = null;
     const exp = health && health.tokenExpiresAt ? Date.parse(health.tokenExpiresAt) : NaN;
-    const cfg = readRuntimeConfig(runtimeDir);
+    const cfg = readRuntimeConfig(dir);
     const hasCredential = !!(health && health.authorizationConfigured && cfg.realToken);
     // Live check of the upstream credential using the proxy's own self-test.
     if (health && hasCredential) {
@@ -1245,10 +1370,12 @@ export function apply(ctx, rawConfig = {}) {
 
   // ---- DSH Settings HTTP surface ------------------------------------------
   const settingsHandler = createSettingsApi({
-    config, base, runtimeDir, state, dir,
+    config, base, runtimeDir, stateDir: dir, state, dir,
     startCapture,
     stopCapture,
     beginLogin,
+    beginQrLogin,
+    qrLoginView,
     ensureRunning,
     apiKey,
     checkOnce,

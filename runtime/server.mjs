@@ -30,6 +30,13 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// 【本地补丁·状态目录】登录凭据/会话/日志存状态目录（插件经 MCLOUD_STATE_DIR
+// 传入 dataDir），不再写包目录：插件更新会换掉整个包，写包里会被覆盖退账号。
+// 未设置时退回包目录，保持独立运行旧行为。旧包内状态由插件启动时迁移过来。
+const STATE_DIR = process.env.MCLOUD_STATE_DIR || __dirname;
+const CONFIG_FILE = path.join(STATE_DIR, 'config.json');
+try { fs.mkdirSync(STATE_DIR, { recursive: true }); } catch {}
+
 /**
  * 【2026-12-13】请求级日志：时间戳 + 请求 id。
  *
@@ -107,7 +114,7 @@ function readConfigJson(p) {
 }
 
 function loadConfig() {
-  const p = path.join(__dirname, 'config.json');
+  const p = CONFIG_FILE;
   let f = {};
   if (fs.existsSync(p)) {
     try {
@@ -179,7 +186,7 @@ async function fetchUserIdFromToken(auth) {
   return String(j?.data?.userDomainId || '');
 }
 function persistConfig(patch) {
-  const cfgPath = path.join(__dirname, 'config.json');
+  const cfgPath = CONFIG_FILE;
   let f = {};
   try { f = readConfigJson(cfgPath); } catch {}
   Object.assign(f, patch);
@@ -1093,7 +1100,7 @@ const IDENTITY_MODE = (process.env.IDENTITY_MODE || 'always').toLowerCase();
 const WEB_SEARCH = ['1', 'true', 'on', 'yes'].includes(String(process.env.WEB_SEARCH || '').trim().toLowerCase());
 /** 运行时身份模式：设置页可以热改 CFG.identityMode，这里的取值必须跟着走。 */
 function identityModeNow() { return String(CFG.identityMode || IDENTITY_MODE || 'always').toLowerCase(); }
-const IDENTITY_FILE = process.env.IDENTITY_FILE || path.join(__dirname, 'identity.txt');
+const IDENTITY_FILE = process.env.IDENTITY_FILE || path.join(STATE_DIR, 'identity.txt');
 /**
  * 从模型 id 推出**厂商/家族**名（不含版本号）。
  *
@@ -2678,9 +2685,9 @@ const SESSION_TTL_MS = Math.max(0, Number(process.env.SESSION_TTL_MS ?? 30 * 24 
  * 现在：内存为唯一真相，落盘走 300ms 防抖 + 串行 Promise 链（异步，不阻塞）。
  * 首次加载时若 config.json 里还有旧的 sessions 字段，自动迁移过来。
  */
-const SESSIONS_FILE = path.join(__dirname, 'sessions.json');
+const SESSIONS_FILE = path.join(STATE_DIR, 'sessions.json');
 function loadBoundSessions() {
-  const cfgPath = path.join(__dirname, 'config.json');
+  const cfgPath = CONFIG_FILE;
   let fromFile = null;
   try {
     const j = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8').replace(/^\uFEFF/, ''));
@@ -5172,7 +5179,7 @@ const server = http.createServer(async (req, res) => {
         pid: process.pid,
         ppid: process.ppid,
         cwd: process.cwd(),
-        configPath: path.join(__dirname, 'config.json'),
+        configPath: CONFIG_FILE,
         configLoaded: !!CFG.authorization || !!CFG.apiKey,
         startedAt: STARTED_AT,
         uptimeSec: Math.round(process.uptime()),
@@ -5662,7 +5669,7 @@ const server = http.createServer(async (req, res) => {
       const prompt = body.prompt || body.dialogue || buildDialogue(body.messages || []);
       const model = resolveModel(body.model);
       const { resp, tid, url } = await callUpstream({ prompt, model });
-      const dir = path.join(__dirname, 'logs');
+      const dir = path.join(STATE_DIR, 'logs');
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, `raw-${Date.now()}.txt`);
       const ws = fs.createWriteStream(file);

@@ -53,6 +53,7 @@ const summaryPayload = {
   webSearch: { enabled: true, envOverride: null, effectiveOnLaunch: true, active: true },
   update: { autoCheck: true, autoInstall: false, canAutoInstall: true, lastAutoCheckAt: 0, pending: null, lastAutoInstall: null },
   credential: { apiKeyConfigured: true, apiKeyEnv: 'MCLOULD_API_KEY' },
+  qrLogin: null,
 };
 
 function setLoggedIn(yes) {
@@ -83,6 +84,7 @@ globalThis.fetch = async (url, opts = {}) => {
   if (url.endsWith('/update-status')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, pluginVersion: '1.2.0', update: summaryPayload.update }) };
   if (url.endsWith('/action')) {
     if (b.action === 'login') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, waiting: true, message: '已打开独立浏览器窗口，请在该窗口登录中国移动云盘' }) };
+    if (b.action === 'qrLogin') { summaryPayload.qrLogin = { status: 'waiting', message: '请用中国移动云盘 App 扫码登录', expiresAt: Date.now() + 300000, qrSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>' }; return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, running: true, message: '二维码已生成', qrLogin: summaryPayload.qrLogin }) }; }
     if (b.action === 'reasoning') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '深度思考已生效：测试', result: { httpStatus: 200, elapsedMs: 1234, reasoningChars: 120, contentChars: 60, attempts: 1 } }) };
     if (b.action === 'logout') { setLoggedIn(false); return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, message: '退出登录完成。已清除令牌。' }) }; }
     if (b.action === 'checkUpdate') return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, current: '1.2.0', latest: '1.3.0', updateAvailable: true, commit: 'a'.repeat(40), installTarget: 'github:LeeCael/dsh-mcloud-proxy#' + 'a'.repeat(40), repoUrl: 'https://github.com/LeeCael/dsh-mcloud-proxy', message: '有新版本 1.3.0（当前 1.2.0）。', changelog: [{ sha: 'a'.repeat(40), title: 'fix: 上下文窗口加下限', date: '2027-01-02' }, { sha: 'b'.repeat(40), title: 'feat: 检查更新显示更新日志', date: '2027-01-01' }] }) };
@@ -166,9 +168,12 @@ const outTree = JSON.stringify(tree);
 assert.ok(outTree.includes('登录中国移动云盘'), 'login card title shown');
 assert.ok(outTree.includes('手机号验证码或扫码登录') || outTree.includes('登录页'), 'login explanation shown');
 let buttons = findButtons(tree);
-assert.equal(buttons.length, 3, 'logged-out should show 登录 + 复制登录链接 + 检查更新, got: ' + buttons.map((b) => JSON.stringify(b.props.children)).join(' | '));
+assert.equal(buttons.length, 4, 'logged-out should show 登录 + 扫码登录 + 复制登录链接 + 检查更新, got: ' + buttons.map((b) => JSON.stringify(b.props.children)).join(' | '));
 const loginBtn = buttons.find((b) => String(b.props.className || '').includes('mcp_login_btn'));
 assert.ok(loginBtn, 'login button exists');
+const qrLoginBtn = buttons.find((b) => b.props['data-action'] === 'qr-login');
+assert.ok(qrLoginBtn, 'qr login button exists');
+assert.ok(JSON.stringify(qrLoginBtn.props.children).includes('扫码登录'));
 const copyLinkBtn = buttons.find((b) => b.props['data-action'] === 'copy-login-link');
 assert.ok(copyLinkBtn, 'copy login link button exists');
 assert.ok(JSON.stringify(copyLinkBtn.props.children).includes('复制登录链接'));
@@ -190,6 +195,18 @@ let afterCopy = JSON.stringify(renderNode(Comp({})));
 assert.equal(copied[copied.length - 1], 'https://yun.139.com/w/#/', 'clipboard receives the login URL');
 assert.ok(afterCopy.includes('已复制登录链接'), 'copy feedback shown');
 assert.ok(afterCopy.includes('https://yun.139.com/w/#/'), 'link shown for manual paste');
+
+// ---- 1c. Click 扫码登录 -> POST action=qrLogin, QR image renders ----
+calls.length = 0;
+resetHooks();
+await qrLoginBtn.props.onClick();
+await settle(50);
+assert.ok(calls.some((c) => c.method === 'POST' && c.body && JSON.parse(c.body).action === 'qrLogin'), 'qrLogin action posted');
+resetHooks();
+tree = renderNode(Comp({}));
+assert.ok(JSON.stringify(tree).includes('data:image/svg+xml'), 'qr image rendered');
+assert.ok(JSON.stringify(tree).includes('请用中国移动云盘 App 扫码登录'), 'qr waiting hint shown');
+summaryPayload.qrLogin = null;
 
 // ---- 2. Click 登录 -> POST action=login ----
 calls.length = 0;
@@ -503,7 +520,7 @@ resetHooks();
 tree = renderNode(Comp({}));
 // after logout the backend summary reports logged out; only login + copy-link again
 buttons = findButtons(tree);
-assert.equal(buttons.length, 3, 'back to login view after logout (登录 + 复制登录链接 + 检查更新)');
+assert.equal(buttons.length, 4, 'back to login view after logout (登录 + 扫码登录 + 复制登录链接 + 检查更新)');
 assert.ok(JSON.stringify(buttons.map((b) => b.props.children)).includes('登录'), 'the login button is back');
 assert.ok(JSON.stringify(tree).includes('登录中国移动云盘'));
 
